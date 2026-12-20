@@ -11,4 +11,5 @@ local.properties
 fixtures/reference-inputs/
 PHASE_I_AGENT_PROMPT.md
 PHASE_I_REPORT.md
+PHASE_IA_REPORT.md
 fixtures/outputs/

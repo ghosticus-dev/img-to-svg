@@ -5,7 +5,13 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
 
-data class ExportOptions(val ids: Set<String>? = null, val widthMm: Double? = null) {
+data class ExportOptions(
+    val ids: Set<String>? = null,
+    val widthMm: Double? = null,
+    val flatnessPx: Double = 0.1,
+    val singlePass: Boolean = false
+) {
+    init { require(flatnessPx in 0.001..1.0) }
     init { require(widthMm == null || (widthMm.isFinite() && widthMm > 0)) }
 }
 
@@ -54,8 +60,16 @@ object Svg : VectorWriter {
             appendLine("""  <g id="${xml(layer.id)}" fill="#${layer.hex}"><title>${xml(layer.name)}</title>""")
             append("""    <path fill-rule="evenodd" d="""")
             for (ring in layer.rings) {
-                ring.nodes.forEachIndexed { i, p ->
+                if (ring.segments.isEmpty()) ring.nodes.forEachIndexed { i, p ->
                     append(if (i == 0) 'M' else 'L').append(p.x).append(' ').append(p.y)
+                }
+                else {
+                    fun point(p: Vec) = "${number(p.x)} ${number(p.y)}"
+                    append('M').append(point(ring.segments.first().a))
+                    for (s in ring.segments) {
+                        if (s.c1 != null) append("C${point(s.c1)} ${point(s.c2!!)} ${point(s.b)}")
+                        else if (s !== ring.segments.last()) append("L${point(s.b)}")
+                    }
                 }
                 append('Z')
             }
@@ -110,17 +124,51 @@ object Dxf : VectorWriter {
         pair(0,"ENDTAB")
         pair(0,"ENDSEC")
         section("ENTITIES")
-        for (layer in layers) for (ring in layer.rings) {
+        fun emit(layer: Layer, vertices: List<Vec>, closed: Boolean) {
+            require(vertices.size >= if (closed) 3 else 2)
             pair(0,"LWPOLYLINE")
             handle()
             pair(100,"AcDbEntity")
             pair(8,layer.id)
             pair(100,"AcDbPolyline")
-            pair(90,ring.nodes.size)
-            pair(70,1)
-            for (p in ring.nodes) {
+            pair(90,vertices.size)
+            pair(70,if (closed) 1 else 0)
+            for (p in vertices) {
                 pair(10,number(p.x*scale))
-                pair(20,number((h-p.y)*scale))
+                pair(20,number((kotlin.math.round((h-p.y)*1e5)/1e5)*scale))
+            }
+        }
+        val deduplicate = options.singlePass && layers.size > 1
+        require(!deduplicate || snapshot.settings.preset != Preset.REFERENCE) {
+            "Single-pass toolpaths require fitted shared boundaries"
+        }
+        val paths = snapshot.cadPaths(options.flatnessPx)
+        val seen = hashSetOf<Pair<Vec,Vec>>()
+        for (layer in layers) for (ring in layer.rings) {
+            val points = paths.getValue(ring)
+            if (!deduplicate) {
+                emit(layer,points,true)
+                continue
+            }
+            val fresh = points.indices.map { i ->
+                val a = points[i]
+                val b = points[(i+1)%points.size]
+                seen.add(if (a.y < b.y || (a.y == b.y && a.x < b.x)) a to b else b to a)
+            }
+            val gap = fresh.indexOf(false)
+            if (gap == -1) emit(layer,points,true)
+            else {
+                val run = mutableListOf<Vec>()
+                for (step in 1..points.size) {
+                    val i = (gap+step)%points.size
+                    if (fresh[i]) {
+                        if (run.isEmpty()) run.add(points[i])
+                        run.add(points[(i+1)%points.size])
+                    } else if (run.isNotEmpty()) {
+                        emit(layer,run,false)
+                        run.clear()
+                    }
+                }
             }
         }
         pair(0,"ENDSEC")

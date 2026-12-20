@@ -21,3 +21,11 @@ tasks.register<JavaExec>("preview") {
     maxHeapSize = "512m"
     args(providers.gradleProperty("input").getOrElse("fixtures/reference-inputs/dog.png"))
 }
+
+tasks.register<JavaExec>("quality") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.ghosticus.vectorlayers.core.TestQualityPreviewKt")
+    workingDir = rootDir
+    maxHeapSize = "512m"
+    args(providers.gradleProperty("input").getOrElse("fixtures/reference-inputs/bull.png"))
+}

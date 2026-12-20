@@ -22,6 +22,16 @@ fun interface RasterDecoder { fun decode(bytes: ByteArray): Raster }
 
 enum class Background { AUTO, MANUAL, PRESERVE }
 
+enum class Preset(val fitError: Double) {
+    CLEAN(1.12), BALANCED(0.92), DETAILED(0.73), REFERENCE(0.0);
+
+    fun settings() = when (this) {
+        CLEAN -> Settings(preset = this, colorTolerance = 5.6)
+        DETAILED -> Settings(preset = this, colorTolerance = 5.3, maxColors = 40)
+        else -> Settings(preset = this)
+    }
+}
+
 data class Settings(
     val background: Background = Background.AUTO,
     val manualRgb: Int = 0xffffff,
@@ -30,7 +40,8 @@ data class Settings(
     val maxColors: Int = 24,
     val colorTolerance: Double = 5.6,
     val minPixels: Int = 2,
-    val simplify: Double = 0.45
+    val simplify: Double = 0.45,
+    val preset: Preset = Preset.REFERENCE
 ) : Serializable {
     init {
         require(manualRgb in 0..0xffffff && alphaThreshold in 1..255)
@@ -51,7 +62,12 @@ class Mask internal constructor(private val bits: java.util.BitSet) : Serializab
 data class Point(val x: Int, val y: Int) : Serializable
 
 // Last node connects to first. Parent is an index within the same layer.
-class Ring internal constructor(val nodes: List<Point>, val parent: Int?, val hole: Boolean) : Serializable
+class Ring internal constructor(
+    val nodes: List<Point>, val parent: Int?, val hole: Boolean,
+    val segments: List<Segment> = emptyList()
+) : Serializable {
+    val anchorCount get() = segments.size.takeIf { it > 0 } ?: nodes.size
+}
 
 class Layer internal constructor(val rgb: Int, val mask: Mask, val rings: List<Ring>) : Serializable {
     val hex = rgb.toString(16).padStart(6, '0')
@@ -80,13 +96,15 @@ class Converter(private val segmenter: Segmenter = Palette, private val tracer: 
         separation.masks.values.forEachIndexed { index, mask ->
             for (i in labels.indices) if (mask[i]) labels[i] = (index + 1).toByte()
         }
+        val reference = settings.preset == Preset.REFERENCE
         val layers = separation.masks.map { (rgb, mask) ->
-            val rings = tracer.trace(image.metadata.size, mask, settings.simplify, labels)
+            val rings = tracer.trace(image.metadata.size, mask, if (reference) settings.simplify else 0.0, labels)
             remaining -= rings.sumOf { it.nodes.size }
             require(remaining >= 0) { "Too many vector nodes" }
             Layer(rgb, mask, frozen(rings))
         }
-        val snapshot = Snapshot(image.metadata, settings, separation.background, frozen(layers))
+        val geometry = if (reference) layers else fitLayers(layers, image.metadata.size, labels, settings.preset.fitError)
+        val snapshot = Snapshot(image.metadata, settings, separation.background, frozen(geometry))
         return Conversion(snapshot, split - start, System.nanoTime() - split)
     }
 }

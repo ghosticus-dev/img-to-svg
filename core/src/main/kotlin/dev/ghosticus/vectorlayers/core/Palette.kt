@@ -31,7 +31,7 @@ private class Color(val rgb: Int) {
 private fun key(rgb: Int) =
     ((rgb shr 9) and 0x7c00) or ((rgb shr 6) and 0x3e0) or ((rgb shr 3) and 31)
 
-private fun rgbDistance(a: Int, b: Int): Int {
+internal fun rgbDistance(a: Int, b: Int): Int {
     val r = (a shr 16) - (b shr 16)
     val g = (a shr 8 and 255) - (b shr 8 and 255)
     val blue = (a and 255) - (b and 255)
@@ -41,6 +41,7 @@ private fun rgbDistance(a: Int, b: Int): Int {
 private class Bin {
     var count = 0
     var flat = 0
+    var isolatedAccent = false
     private var r = 0
     private var g = 0
     private var b = 0
@@ -127,6 +128,8 @@ object Palette : Segmenter {
                 total++
             }
             if (same == total || (same >= 2 && n <= 4096) || (uniform && same == 0) || (same >= 2 && total < 4)) {
+                if (uniform && last >= 0 && rgbDistance(rgb,last) > 30000)
+                    bin.isolatedAccent = true
                 bin.flat++
                 seeds.set(i)
             }
@@ -136,7 +139,10 @@ object Palette : Segmenter {
         val distance = settings.colorTolerance * settings.colorTolerance
         for (bin in ranked) {
             if (colors.size == settings.maxColors) break
-            if (bin.flat < minOf(6,n/5000) && colors.isNotEmpty() && settings.colorTolerance > 0) break
+            if (bin.flat < minOf(6,n/5000) && colors.isNotEmpty() && settings.colorTolerance > 0) {
+                if (settings.preset == Preset.REFERENCE) break
+                if (!bin.isolatedAccent) continue
+            }
             val color = bin.color()
             if (colors.none { it.distance(color) <= distance || rgbDistance(it.rgb,color.rgb) < distance*40 }) colors.add(color)
         }
@@ -185,7 +191,9 @@ object Palette : Segmenter {
                     rgbDistance(rgb,colors[labels[i]].rgb) > 225 || (best < 48000 && n > 4096))) labels[i] = choice
         }
         for (i in labels.indices) if (labels[i] == -2) labels[i] = -1
-        if (settings.minPixels > 1) {
+        if (settings.preset != Preset.REFERENCE) {
+            refine(labels, w, queue, colors.map { it.rgb }, settings, image)
+        } else if (settings.minPixels > 1) {
             // Remove dithering between similar inks without blurring contrasting boundaries.
             val votes = IntArray(colors.size)
             labels.copyInto(queue)
