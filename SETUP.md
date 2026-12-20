@@ -12,12 +12,16 @@ Img-to-SVG is a Kotlin/Jetpack Compose Android project with a standalone JVM cor
 | Kotlin JVM, Android & Compose compiler plugins | 2.2.21 |
 | Compose BOM | 2025.10.01 |
 | Activity Compose | 1.11.0 |
+| Lifecycle ViewModel/Runtime Compose | 2.9.4 |
+| kotlinx.coroutines (Android) | 1.8.1 |
+| kotlinx.serialization JSON (core) | 1.9.0 |
+| AndroidX Test runner / ext-junit | 1.7.0 / 1.3.0 |
 | compileSdk / targetSdk | 36 / 36 |
 | minSdk | 26 |
 | SDK build tools | 35.0.0 |
 | Android CLI tools | Windows release archive 15859902 |
 
-These versions are intentionally conservative and pinned rather than automatically tracking the newest versions. AGP 8.11 supports API 36, Gradle 8.13 and Java 17; Kotlin 2.2.21's published compatibility range includes AGP 8.11.1 and Gradle 8.13. API 26 is an initial minimum supported Android version, subject to device testing. The engine uses the standard JVM and Android APIs. No NDK or new third-party vectorization dependency is required.
+These versions are intentionally conservative and pinned rather than automatically tracking the newest versions. AGP 8.11 supports API 36, Gradle 8.13 and Java 17; Kotlin 2.2.21's published compatibility range includes AGP 8.11.1 and Gradle 8.13. API 26 is an initial minimum supported Android version, subject to device testing. The engine uses the standard JVM APIs plus kotlinx.serialization for the project format. No NDK or third-party vectorization dependency is required. Lint reports newer versions of several libraries; upgrades are deliberate and separate from feature work.
 
 ## Bootstrap on a network-enabled Windows x64 computer
 
@@ -42,11 +46,42 @@ After bootstrap, the equivalent direct Gradle tasks (with JDK 17 and SDK configu
 .\gradlew.bat :core:test :app:assembleDebug :app:lintDebug
 ```
 
-Android Studio is optional; install a compatible release from the official Android Studio download page to use its IDE/SDK Manager or Device Manager. A physical Android phone with USB debugging or an emulator (API 26+) can test the launcher once the build succeeds. The initial dependency fetch requires internet, but the app declares no INTERNET permission.
+Android Studio is optional; install a compatible release from the official Android Studio download page to use its IDE/SDK Manager or Device Manager. The initial dependency fetch requires internet, but the app declares no INTERNET permission.
 
 ## Build verification
 
-The Phase I-A build passed 26 tests (3 size checks, 15 original engine tests and 8 quality tests), assembled the debug APK and reported 0 lint errors. The two remaining manifest warnings concern the missing launcher icon and backup rules. Version advisories depend on available metadata. No device or emulator run has been performed. The Android decoder compiles against API 36 and uses BitmapFactory with an sRGB target and scaling disabled.
+The build script runs 58 JVM tests and Android lint, then assembles the debug APK.
+
+- **Tests:** 3 size checks, 15 engine, 8 preset quality, 11 stacked-layer, 14 project/storage/edit/export, and 7 image-file integrity.
+- **Lint:** 0 errors. The remaining warnings are dependency-version advisories.
+- **APK:** the app builds against API 36. The decoder uses BitmapFactory with an sRGB target and scaling disabled, and rejects truncated PNG, JPEG and WebP files before decoding.
+
+## Run on an emulator or device
+
+A phone with USB debugging (Android 8.0 / API 26 or later) or an emulator works. To create a project-local emulator with the bootstrapped SDK, set the same environment variables as `scripts/build.ps1`, plus `ANDROID_AVD_HOME` pointing to `.tools\android-user\avd`. Run `sdkmanager` only if you accept the licenses it shows.
+
+```powershell
+.\.tools\android-sdk\cmdline-tools\latest\bin\sdkmanager.bat "emulator" "system-images;android-35;default;x86_64"
+.\.tools\android-sdk\cmdline-tools\latest\bin\avdmanager.bat create avd -n img2svg_api35 -k "system-images;android-35;default;x86_64"
+.\.tools\android-sdk\emulator\emulator.exe -avd img2svg_api35 -no-snapshot-save
+```
+
+Install the app and run the instrumented tests:
+
+```powershell
+.\gradlew.bat :app:installDebug
+.\gradlew.bat :app:connectedDebugAndroidTest
+```
+
+`connectedDebugAndroidTest` uninstalls the app when it finishes, which deletes its projects.
+
+The optional `referenceBenchmark` test measures your own images. It reads them from the app's private `files/reference-inputs` folder. It skips itself when the folder is empty. To keep the app installed while you run it:
+
+1. Install both APKs with `:app:installDebug :app:installDebugAndroidTest`.
+2. Copy the images in through `adb shell run-as dev.ghosticus.vectorlayers`.
+3. Run `adb shell am instrument -w dev.ghosticus.vectorlayers.test/androidx.test.runner.AndroidJUnitRunner`.
+
+The results go to `files/benchmark.csv` and logcat tag `ImgToSvgTest`. The app logs each conversion's timing and memory under the tag `ImgToSvg`.
 
 Generated SDK paths, caches, build outputs and private fixtures are ignored. After moving an existing checkout, stale incremental dex paths may require `.\gradlew.bat :app:clean :core:clean` with the project JDK and SDK configured. Then rerun the build script.
 
@@ -60,6 +95,22 @@ From the root in a PowerShell session with the local toolchain configured, suppl
 ```
 
 Replace the example filename with your own. The preview uses JDK ImageIO in the test source set. Use the Android adapter for WebP. The harness regenerates files under `fixtures/outputs/<stem>/default` and `detail`. Use distinct stems and fresh output folders to avoid stale masks. Each has a palette CSV, binary masks, flat and vector PNGs, cyan contour overlay, comparison metrics and both vector files. Keep private inputs and outputs out of Git.
+
+## Preview stacked layers
+
+`:core:stacked` converts one trusted PNG with every preset in Stacked mode. For each preset it writes these to `fixtures/outputs/ii/<stem>/<preset>/`:
+
+- `board.png`: the original, the base alone, the assembled stack and an exploded view.
+- The base and full-stack SVG/DXF files.
+- An outline-only SVG.
+- `summary.csv`.
+
+The summary includes the base's component and hole counts, filled-gap pixels, and whether the color layers match Separated mode.
+
+```powershell
+. .\scripts\build.ps1
+.\gradlew.bat --offline :core:stacked "-Pinput=fixtures/reference-inputs/example.png"
+```
 
 ## Compare fitted presets
 
@@ -84,13 +135,21 @@ Fitted presets start from unsimplified boundaries. Clean, Balanced and Detailed 
 
 ## Engine guide
 
-- `core` owns Raster, Settings, Segmenter, Tracer, Snapshot and VectorWriter. `app` owns AndroidRasterDecoder and the launcher. Conversion runs synchronously. Call it off the UI thread when integrating.
+- `core` owns Raster, Settings, Segmenter, Tracer, the base silhouette, Snapshot, the SVG/DXF writers and the `project` package. The `project` package holds the project model, the edits with undo history, the JSON codec, the atomic file store and project export. `app` owns decoding, import, rendering, the Compose screens and the Storage Access Framework export. `Converter.convert` is synchronous; the app runs it on a background dispatcher. It reports progress through a `ProgressListener`, and throwing from that listener cancels the conversion.
+- `Settings.layerMode` selects STACKED, SEPARATED or OUTLINE; it defaults to SEPARATED so existing callers are unchanged. In Stacked mode the base is the first layer (`LayerKind.BACKING`, id `backing`). Its color comes from `backingRgb` or, by default, from the most common color along the artwork's outer edge.
+- Projects are stored in app-private storage as one folder per project:
+  - `source.<ext>`: the original bytes, checked by SHA-256.
+  - `original.json`: the immutable conversion, written once.
+  - `project.json`: the current state, plus `project.json.bak`.
+  - `thumbnail.png`.
+
+  Both JSON files carry a format name and `schemaVersion`. Loading checks every field, ID, color, enum, geometry reference and size limit, and a newer schema version is rejected. Java serialization is never used.
 - Inputs keep original dimensions. Limits are 4,194,304 pixels and 16,384 per side, plus 32 MiB encoded on Android. Very complex boundaries can exceed geometry limits. No automatic resampling.
 - Alpha below 128 is transparent by default. AUTO requires a majority border bin and uses four-connected removal. MANUAL takes a 24-bit RGB and color tolerance. PRESERVE keeps opaque background colors. Alpha applies independently in all modes.
 - Reference defaults use up to 24 colors, OKLab tolerance 5.6 on a 100-point scale, background tolerance 10, minimum component area 2 pixels and simplification 0.45 pixels. Set minimum area to 1 to disable cleanup. Set simplification to 0 for exact grid edges. Five-bit channel bins still combine close samples at zero color tolerance.
 - The original preview’s detail variant uses 40 colors maximum, tolerances 5.3 and 7, area 1 and exact grid edges. It can retain substantial noise. Inspect masks before selecting layers.
 - For Reference the JVM suite checks exact per-layer pixel-center coverage. A diagonal shortcut deviates at most 1/√5 pixel from its original stairs and leaves centers on their original side. Random two-color fixtures also check shared boundaries at quarter-pixel offsets.
-- Coordinates start at the upper left. DXF uses height minus Y and unitless pixel units by default. Physical width sets uniform scale and millimeter units. See the [W3C SVG path specification](https://www.w3.org/TR/SVG2/paths.html) and [Autodesk LWPOLYLINE reference](https://help.autodesk.com/cloudhelp/2024/ENU/AutoCAD-DXF/files/GUID-748FC305-F3F2-4F74-825A-61F04D757A50.htm).
+- Coordinates start at the upper left. DXF uses height minus Y and unitless pixel units by default. A physical width in millimeters or inches (`ExportOptions.widthMm` or `widthIn`) sets a uniform scale and the matching SVG units and DXF `$INSUNITS`. See the [W3C SVG path specification](https://www.w3.org/TR/SVG2/paths.html) and [Autodesk LWPOLYLINE reference](https://help.autodesk.com/cloudhelp/2024/ENU/AutoCAD-DXF/files/GUID-748FC305-F3F2-4F74-825A-61F04D757A50.htm).
 
 ## Official references
 

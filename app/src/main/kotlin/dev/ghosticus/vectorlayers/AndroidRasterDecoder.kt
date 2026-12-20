@@ -3,6 +3,7 @@ package dev.ghosticus.vectorlayers
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ColorSpace
+import dev.ghosticus.vectorlayers.core.EncodedImage
 import dev.ghosticus.vectorlayers.core.Metadata
 import dev.ghosticus.vectorlayers.core.Raster
 import dev.ghosticus.vectorlayers.core.RasterDecoder
@@ -20,6 +21,8 @@ object AndroidRasterDecoder : RasterDecoder {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         val mime = options.outMimeType
         require(mime in setOf("image/jpeg", "image/png", "image/webp")) { "Unsupported or corrupt image" }
+        // BitmapFactory fills missing rows of a truncated file with transparency instead of failing.
+        require(EncodedImage.isComplete(bytes, mime!!)) { "Image decode failed: the file is incomplete" }
         val size = RasterSize(options.outWidth, options.outHeight)
         val metadata = Metadata(size, mime)
         options.inJustDecodeBounds = false
@@ -34,5 +37,12 @@ object AndroidRasterDecoder : RasterDecoder {
         } finally {
             bitmap.recycle()
         }
+    }
+
+    /** Encoded dimensions without decoding pixels, or null if unreadable. */
+    fun bounds(bytes: ByteArray): RasterSize? {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        return if (options.outWidth > 0 && options.outHeight > 0) RasterSize(options.outWidth, options.outHeight) else null
     }
 }

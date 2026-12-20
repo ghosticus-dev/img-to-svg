@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Three offset sheets: a filled base silhouette with two color layers above it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#17211F"
+        android:pathData="M36,44 C36,36 44,32 52,34 C58,28 70,30 72,40 C80,42 82,54 76,60 L76,70 C76,76 70,78 64,76 L40,76 C34,76 32,70 34,64 C28,58 30,48 36,44 Z" />
+    <path
+        android:fillColor="#F2B544"
+        android:pathData="M40,46 C40,40 46,37 52,39 C57,34 66,36 67,43 C73,45 74,54 70,58 L56,58 C52,62 46,62 44,58 C38,57 37,50 40,46 Z" />
+    <path
+        android:fillColor="#F6EFE3"
+        android:pathData="M44,64 L68,64 C71,64 72,66 72,68 C72,70 71,72 68,72 L44,72 C41,72 40,70 40,68 C40,66 41,64 44,64 Z" />
+</vector>

@@ -2,39 +2,58 @@ package dev.ghosticus.vectorlayers
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.animation.Crossfade
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import dev.ghosticus.vectorlayers.data.ImageImporter
+import dev.ghosticus.vectorlayers.ui.AppTheme
+import dev.ghosticus.vectorlayers.ui.AppViewModel
+import dev.ghosticus.vectorlayers.ui.ExportScreen
+import dev.ghosticus.vectorlayers.ui.LibraryScreen
+import dev.ghosticus.vectorlayers.ui.ReviewScreen
+import dev.ghosticus.vectorlayers.ui.Screen
+import dev.ghosticus.vectorlayers.ui.SetupScreen
 
 class MainActivity : ComponentActivity() {
+    private val vm: AppViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent {
-            MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    Column(
-                        modifier = Modifier
-                            .safeDrawingPadding()
-                            .padding(24.dp)
-                    ) {
-                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium)
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(stringResource(R.string.scaffold_status), style = MaterialTheme.typography.bodyLarge)
-                    }
-                }
-            }
+        setContent { AppTheme { AppRoot(vm) } }
+    }
+
+    override fun onStop() {
+        vm.flushInBackground()
+        super.onStop()
+    }
+}
+
+@Composable
+private fun AppRoot(vm: AppViewModel) {
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(Unit) {
+        if (vm.library == null) vm.refreshLibrary()
+        vm.messages.collect { snackbar.showSnackbar(it) }
+    }
+    // The system document picker grants access to the chosen file only; no storage permission is needed.
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { vm.onImagePicked(it) }
+    val import = { picker.launch(ImageImporter.MIME_TYPES) }
+    BackHandler(enabled = vm.screen != Screen.LIBRARY) { vm.back() }
+    Crossfade(targetState = vm.screen, label = "screen") { screen ->
+        when (screen) {
+            Screen.LIBRARY -> LibraryScreen(vm, snackbar, import)
+            Screen.SETUP -> SetupScreen(vm, snackbar, import)
+            Screen.REVIEW -> ReviewScreen(vm, snackbar)
+            Screen.EXPORT -> ExportScreen(vm, snackbar)
         }
     }
 }

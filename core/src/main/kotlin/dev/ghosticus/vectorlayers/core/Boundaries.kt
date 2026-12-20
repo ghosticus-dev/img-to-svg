@@ -115,7 +115,7 @@ internal fun fitLayers(layers: List<Layer>, size: RasterSize, labels: ByteArray,
                 }
                 candidate
             }
-            Layer(layer.rgb,layer.mask,frozen(rings))
+            layer.withRings(frozen(rings))
         }
         if (bad.isEmpty()) return output
         if (pass == 3) chains.values.forEach { it.restore() } else bad.forEach { it.restore() }
@@ -150,18 +150,30 @@ private class EdgeIndex<T> {
 
 // Validate all colors even for a single selection. Two independent exports
 // then use the same tolerance on both sides of a narrow shared boundary.
+// A stacked backing is a separate sheet whose exterior coincides with the
+// color layers, so each fabrication group is validated on its own.
 internal fun Snapshot.cadPaths(requested: Double): Map<Ring,List<Vec>> {
     val rings = layers.flatMap { it.rings }
     if (settings.preset == Preset.REFERENCE) return rings.associateWith { it.flatten(requested) }
+    val groups = layers.groupBy { it.kind }.values.map { group -> group.flatMap { it.rings } }
     var tolerance = requested
     while (true) {
         val paths = rings.associateWith { ring ->
             ring.flatten(tolerance).map { Vec(round(it.x*1e5)/1e5, round(it.y*1e5)/1e5) }
         }
+        val bad = mutableSetOf<Ring>()
+        for (group in groups) validateGroup(group, paths, bad)
+        if (bad.isEmpty()) return paths
+        require(tolerance > 0.001) { "Unsafe DXF flattening" }
+        tolerance = max(0.001,tolerance*0.5)
+    }
+}
+
+private fun validateGroup(group: List<Ring>, paths: Map<Ring,List<Vec>>, bad: MutableSet<Ring>) {
         val index = EdgeIndex<Ring>()
         val seen = hashSetOf<Pair<Vec,Vec>>()
-        val bad = mutableSetOf<Ring>()
-        for ((ring,points) in paths) {
+        for (ring in group) {
+            val points = paths.getValue(ring)
             val area = signedArea(points)
             if (area == 0.0 || (area < 0) != ring.hole || points.distinct().size != points.size)
                 bad.add(ring)
@@ -174,10 +186,6 @@ internal fun Snapshot.cadPaths(requested: Double): Map<Ring,List<Vec>> {
                 }
             }
         }
-        if (bad.isEmpty()) return paths
-        require(tolerance > 0.001) { "Unsafe DXF flattening" }
-        tolerance = max(0.001,tolerance*0.5)
-    }
 }
 
 internal fun conflict(a: Vec,b: Vec,c: Vec,d: Vec): Boolean {

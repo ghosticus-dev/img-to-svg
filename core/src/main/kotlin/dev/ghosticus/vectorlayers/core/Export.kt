@@ -5,14 +5,22 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
 
+/**
+ * Physical width is given in millimeters or inches, never both. Height follows
+ * the source aspect ratio. Single-pass DXF merges shared cuts across layers; it
+ * suits one sheet only and is refused for selections that include a backing.
+ */
 data class ExportOptions(
     val ids: Set<String>? = null,
     val widthMm: Double? = null,
     val flatnessPx: Double = 0.1,
-    val singlePass: Boolean = false
+    val singlePass: Boolean = false,
+    val widthIn: Double? = null
 ) {
     init { require(flatnessPx in 0.001..1.0) }
     init { require(widthMm == null || (widthMm.isFinite() && widthMm > 0)) }
+    init { require(widthIn == null || (widthIn.isFinite() && widthIn > 0)) }
+    init { require(widthMm == null || widthIn == null) { "Choose one physical unit" } }
 }
 
 interface VectorWriter {
@@ -50,14 +58,16 @@ object Svg : VectorWriter {
     override fun render(snapshot: Snapshot, options: ExportOptions) = buildString {
         val (w,h) = snapshot.metadata.size
         append("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $w $h"""")
-        options.widthMm?.let {
-            val height = it / w * h
+        val physical = options.widthMm?.let { it to "mm" } ?: options.widthIn?.let { it to "in" }
+        physical?.let { (width, unit) ->
+            val height = width / w * h
             require(height.isFinite() && height > 0)
-            append(""" width="${number(it)}mm" height="${number(height)}mm"""")
+            append(""" width="${number(width)}$unit" height="${number(height)}$unit"""")
         }
         appendLine(">")
         for (layer in snapshot.selected(options)) {
-            appendLine("""  <g id="${xml(layer.id)}" fill="#${layer.hex}"><title>${xml(layer.name)}</title>""")
+            val role = if (layer.isBacking) """ class="backing"""" else ""
+            appendLine("""  <g id="${xml(layer.id)}"$role fill="#${layer.hex}"><title>${xml(layer.name)}</title>""")
             append("""    <path fill-rule="evenodd" d="""")
             for (ring in layer.rings) {
                 if (ring.segments.isEmpty()) ring.nodes.forEachIndexed { i, p ->
@@ -84,7 +94,7 @@ object Dxf : VectorWriter {
     override fun render(snapshot: Snapshot, options: ExportOptions) = buildString {
         val layers = snapshot.selected(options)
         val (w,h) = snapshot.metadata.size
-        val scale = options.widthMm?.div(w) ?: 1.0
+        val scale = (options.widthMm ?: options.widthIn)?.div(w) ?: 1.0
         require(scale > 0 && (scale*h).isFinite())
         fun pair(code: Int, value: Any) {
             append(code).append("\r\n").append(value).append("\r\n")
@@ -99,7 +109,7 @@ object Dxf : VectorWriter {
         pair(9,"\$ACADVER")
         pair(1,"AC1018")
         pair(9,"\$INSUNITS")
-        pair(70,if (options.widthMm == null) 0 else 4)
+        pair(70,if (options.widthMm != null) 4 else if (options.widthIn != null) 1 else 0)
         pair(0,"ENDSEC")
         section("TABLES")
         pair(0,"TABLE")
@@ -141,6 +151,9 @@ object Dxf : VectorWriter {
         val deduplicate = options.singlePass && layers.size > 1
         require(!deduplicate || snapshot.settings.preset != Preset.REFERENCE) {
             "Single-pass toolpaths require fitted shared boundaries"
+        }
+        require(!deduplicate || layers.none { it.isBacking }) {
+            "Single-pass toolpaths merge shared cuts and cannot separate a stacked backing layer"
         }
         val paths = snapshot.cadPaths(options.flatnessPx)
         val seen = hashSetOf<Pair<Vec,Vec>>()

@@ -1,5 +1,6 @@
 plugins {
     id("org.jetbrains.kotlin.jvm")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 kotlin {
@@ -7,6 +8,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     testImplementation(kotlin("test-junit"))
 }
 
@@ -25,6 +27,14 @@ tasks.register<JavaExec>("preview") {
 tasks.register<JavaExec>("quality") {
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("dev.ghosticus.vectorlayers.core.TestQualityPreviewKt")
+    workingDir = rootDir
+    maxHeapSize = "512m"
+    args(providers.gradleProperty("input").getOrElse("fixtures/reference-inputs/bull.png"))
+}
+
+tasks.register<JavaExec>("stacked") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.ghosticus.vectorlayers.core.TestStackedPreviewKt")
     workingDir = rootDir
     maxHeapSize = "512m"
     args(providers.gradleProperty("input").getOrElse("fixtures/reference-inputs/bull.png"))

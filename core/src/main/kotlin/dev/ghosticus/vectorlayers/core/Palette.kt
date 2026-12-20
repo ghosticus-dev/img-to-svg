@@ -87,7 +87,7 @@ object Palette : Segmenter {
         }
         val dominant = bins.filterNotNull().maxByOrNull { it.count }
         val background = when (settings.background) {
-            Background.PRESERVE -> null
+            Background.PRESERVE, Background.CANVAS -> null
             Background.MANUAL -> Color(settings.manualRgb)
             Background.AUTO -> dominant?.takeIf { it.count * 2 > perimeter }?.color()
         }
