@@ -1,0 +1,14 @@
+.gradle/
+.kotlin/
+.idea/
+.tools/
+**/build/
+local.properties
+*.iml
+*.jks
+*.keystore
+# Private reference artwork and internal development handoffs are not publishable assets.
+fixtures/reference-inputs/
+PHASE_I_AGENT_PROMPT.md
+PHASE_I_REPORT.md
+fixtures/outputs/

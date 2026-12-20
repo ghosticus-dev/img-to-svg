@@ -4,7 +4,7 @@ An offline Android application in development for converting raster illustration
 
 ## Project status
 
-**Early development - foundational Android build verified.** This repository currently contains the Android/Jetpack Compose application scaffold, a platform-independent Kotlin geometry module, and a reproducible Windows development setup. Image conversion, vector editing, and SVG/DXF export are planned features, not working functionality yet.
+**Early development — foundational Android build verified.** This repository currently contains the Android/Jetpack Compose application scaffold, a platform-independent Kotlin geometry module, and a reproducible Windows development setup. Image conversion, vector editing, and SVG/DXF export are planned features, not working functionality yet.
 
 ## Intended workflow
 
