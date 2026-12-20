@@ -13,3 +13,11 @@ dependencies {
 tasks.test {
     useJUnit()
 }
+
+tasks.register<JavaExec>("preview") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.ghosticus.vectorlayers.core.TestPreviewKt")
+    workingDir = rootDir
+    maxHeapSize = "512m"
+    args(providers.gradleProperty("input").getOrElse("fixtures/reference-inputs/dog.png"))
+}
