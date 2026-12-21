@@ -1,6 +1,6 @@
 # Architecture
 
-Img-to-SVG is split so that everything except platform integration can be shared between the Android app and a planned Windows desktop app. The desktop app is not implemented yet; this document describes the boundary it will build on.
+Android and Windows share the engine, workflow rules and project storage. Each app owns its UI and platform integration.
 
 ## Modules
 
@@ -8,7 +8,7 @@ Img-to-SVG is split so that everything except platform integration can be shared
 |---|---|---|---|
 | `core` | Kotlin/JVM library (JDK 17) | Kotlin stdlib, kotlinx.serialization JSON | Conversion engine, project model and format, editing, export, shared workflow rules |
 | `app` | Android application | `core`, AndroidX, Compose | Android adapters, Compose UI, lifecycle |
-| `desktop` (planned) | Compose Desktop application | `core` | Desktop adapters and UI |
+| `desktop` | Compose Desktop application | `core` | Desktop adapters and UI |
 
 `core` uses only JDK APIs that exist on both Android and desktop JVMs (`java.nio.file`, `java.util.zip`, `java.security`). `TestPlatformBoundary` fails the build if a core source imports Android, AndroidX, AWT, ImageIO, Swing, JavaFX or Skia.
 
@@ -26,16 +26,16 @@ Everything in `core` is synchronous and has no threading model of its own. Front
 
 Each platform supplies a small set of adapters; nothing else needs to change.
 
-| Concern | Interface or entry point in `core` | Android implementation | Desktop implementation (planned) |
+| Concern | Interface or entry point in `core` | Android implementation | Desktop implementation |
 |---|---|---|---|
-| Decoding PNG/JPEG/WebP | `RasterDecoder` (`decode`, `bounds`) | `AndroidRasterDecoder` (BitmapFactory, sRGB) | A JVM codec. ImageIO has no WebP support, so a WebP decoder is needed. |
+| Decoding PNG/JPEG/WebP | `RasterDecoder` (`decode`, `bounds`) | `AndroidRasterDecoder` (BitmapFactory, sRGB) | SkiaRasterDecoder via Skiko and SkCodec |
 | Reading the chosen file | `ImageImport.checkDeclared` and `decode(bytes, displayName, decoder)` | `ImageImporter`: Storage Access Framework picker and `ContentResolver` | File dialog or drag and drop, then `Files.readAllBytes` |
 | Project storage location | `ProjectStore(root: Path)` | `filesDir/projects` | Per-user application data folder, e.g. `%LOCALAPPDATA%\Img-to-SVG\projects` |
 | Rendering paths | `PathGeometry.emit(rings, PathSink)` | `Geometry` → `android.graphics.Path`, `PathCache` | `PathSink` → Compose `Path` or Skia path |
 | Thumbnails | `ProjectStore.writeThumbnail(id, pngBytes)` | `Thumbnails` (Android `Canvas`, PNG) | Skia or Compose image encoding |
 | Writing exports | `ExportPlan.of(project, selectedLayer)` → `ExportFile` text | `ExportWriter`: `CreateDocument` and `OpenDocumentTree` | Save dialog or folder chooser, then a new file per `ExportFile` |
 | Lifecycle and saving | `ProjectSession.saveTicket()` and `saved()`, `ProjectStore.save` | `AppViewModel`: debounced save on an application scope, flush on `onStop`, `SavedStateHandle` | Debounced save on edit, flush on window close |
-| Preferences | none | `SharedPreferences` (last opened project) | Platform preferences. The library listing is already sorted by modification time. |
+| Preferences | none | `SharedPreferences` (last opened project) | DesktopEnvironment writes settings.properties in the data directory. |
 
 ## Project format
 
@@ -59,9 +59,12 @@ The format is identical on every platform:
 - Loading validates every field, reference and size limit. Java object serialization is never used.
 - Saves are atomic (temporary file, flush, move), so a folder copied between an Android device and a desktop opens as long as it is complete. `TestWorkflow` checks this by moving a project between store roots.
 
-## Path to a desktop module
+## Desktop runtime and project exchange
 
-1. Add `include(":desktop")` with the Compose Multiplatform plugin, depending on `:core`.
-2. Implement the adapters above: a `RasterDecoder` with WebP support, file dialogs, a `PathSink` for Compose `Path`, thumbnail encoding, and a store root under the user's application data.
-3. Rebuild the screens in Compose Desktop. The Android screens use Android-only pieces (activity result launchers, `BackHandler`, `android.graphics` rendering), so they are not shared as-is. Their state and decisions already live in `core.workflow`. A later step could move the composables into a shared Compose Multiplatform UI module.
-4. Run the same `core` test suite on the desktop JVM. It already runs there: the JVM tests are executed on Windows as part of `scripts/build.ps1`.
+`Main` handles startup, menus and window events. `AppState` coordinates background conversion, editing, debounced saves and exports. Closing the window waits asynchronously for pending changes. Compose Desktop draws the canvas and layer controls. AWT supplies native file dialogs.
+
+Skiko exposes the Skia codec stack already shipped for rendering, including WebP support. Skiko uses Apache 2.0 and Skia uses a BSD-style license. The ZIP includes third-party notices and JDK legal files. The measured Windows x64 distribution occupies about 114 MB extracted, including a 66 MB jlink runtime and 48 MB of app files.
+
+`core.project.ProjectPackage` writes a project folder or wraps the same data in a reproducible ZIP with the `.imgsvg` extension. Its versioned manifest lists file sizes and SHA-256 digests. Imports restrict entry names, bound decompression and verify contents before passing them to `ProjectStore`. A conflicting project ID creates a copy. Checksums detect corruption but cannot authenticate the sender.
+
+Desktop opens packages and project folders. Android uses folders in private storage. Interoperability tests transfer those files using a debug build and adb.

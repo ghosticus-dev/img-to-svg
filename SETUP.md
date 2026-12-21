@@ -1,6 +1,6 @@
 # Development setup
 
-Img-to-SVG is a Kotlin/Jetpack Compose Android project with a standalone JVM core. The instructions below support a reproducible Windows x64 development environment. A network connection is needed during initial setup and dependency downloads; the conversion engine operates offline.
+Img-to-SVG is a Kotlin project for Android and Windows with a standalone JVM core. The instructions below support a reproducible Windows x64 development environment. A network connection is needed during initial setup and dependency downloads; the conversion engine operates offline.
 
 ## Pinned development stack
 
@@ -29,7 +29,7 @@ These versions are intentionally conservative and pinned rather than automatical
 2. Run `.\scripts\bootstrap.ps1` (see command block below; if policy prevents running scripts, review them and use an already permitted shell). The script uses only project-local `.tools/` directories, downloads archives from official vendor URLs, checks Gradle and Android CLI archives against published SHA-256 values, retrieves Microsoft's version-specific JDK checksum from its official endpoint, and verifies that archive before extraction.
 3. Review and accept the Android SDK license prompts only if you agree to them. No license acceptance is automated.
 4. The bootstrap installs Platform Tools, Android API 36 and Build Tools 35.0.0, verifies the Gradle 8.13 wrapper JAR against Gradle's published hash, and writes ignored `local.properties`.
-5. Run the build script, which sets local environment variables for the process, then executes core tests, Android lint, and debug APK assembly.
+5. Run the build script, which sets local environment variables for the process, then executes core and desktop tests, portable packaging, Android lint and debug APK assembly.
 
 ```powershell
 git clone https://github.com/ghosticus-dev/img-to-svg.git
@@ -43,14 +43,26 @@ After a successful build, expected APK: `app/build/outputs/apk/debug/app-debug.a
 After bootstrap, the equivalent direct Gradle tasks (with JDK 17 and SDK configured) are:
 
 ```powershell
-.\gradlew.bat :core:test :app:assembleDebug :app:lintDebug
+.\gradlew.bat :core:test :desktop:test :desktop:portableZip :app:assembleDebug :app:lintDebug
 ```
 
 Android Studio is optional; install a compatible release from the official Android Studio download page to use its IDE/SDK Manager or Device Manager. The initial dependency fetch requires internet, but the app declares no INTERNET permission.
 
 ## Build verification
 
-The build script runs 66 JVM tests and Android lint, then assembles the debug APK.
+## Windows desktop
+
+Use the x64 JDK 17 and SDK environment above. Compose Multiplatform 1.9.3 uses Material 3 1.9.0 and Skiko 0.9.22.2. The first package build needs network access for dependencies and packaging tools.
+
+```powershell
+.\gradlew.bat :desktop:run
+.\gradlew.bat :desktop:test :desktop:selfCheck :desktop:portableZip
+.\scripts\check-portable.ps1
+```
+
+The ZIP lands in `build/dist/Img-to-SVG-Windows-x64.zip`. The verification script extracts it under `build/portable checks`, clears JAVA_HOME, restricts PATH to Windows directories and checks the executable's exit code and report. Pass `-Images @('C:\art\badge.png')` to benchmark additional artwork. Run the executable with `--data-dir "D:\My Projects"` to change the data location.
+
+See `desktop/build/reports/tests/test/index.html` for results. The UI test needs a graphical session. Private reference and Android exchange checks require local inputs. Use `:desktop:test --rerun-tasks` after adding inputs.
 
 - **Tests:** 3 size checks, 15 engine, 8 preset quality, 11 stacked-layer, 14 project/storage/edit/export, 7 image-file integrity, 7 shared-workflow and 1 platform-boundary.
 - **Lint:** 0 errors. The remaining warnings are dependency-version advisories.
@@ -165,4 +177,3 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the split between the shared `core` m
 - Gradle distribution and wrapper checksums: https://gradle.org/release-checksums/
 - Gradle wrapper: https://docs.gradle.org/current/userguide/gradle_wrapper.html
 - Microsoft JDK download: https://learn.microsoft.com/en-us/java/openjdk/download
-

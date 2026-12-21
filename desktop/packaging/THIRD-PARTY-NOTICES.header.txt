@@ -1,0 +1,35 @@
+Img-to-SVG for Windows - third-party notices
+========================================================================
+
+Img-to-SVG is copyright 2026 ghosticus-dev. It is under private development;
+a distribution license will be chosen before any public release.
+
+This portable package redistributes the following third-party software.
+Each component remains under its own license, reproduced or referenced
+below. Upstream notices are authoritative where they differ from this
+summary.
+
+1. JAVA RUNTIME (runtime/)
+   A reduced Microsoft Build of OpenJDK 17 runtime image created with jlink.
+   License: GNU General Public License, version 2, with the Classpath
+   Exception. The complete license texts for every runtime module, including
+   the third-party code inside the JDK, are in runtime\legal\<module>\.
+
+2. NATIVE GRAPHICS LIBRARY (app\skiko-awt-runtime-windows-x64-*.jar)
+   Skiko (Apache License 2.0) contains Skia (BSD 3-Clause) statically linked
+   with the third-party libraries Skia uses for image codecs, fonts and text:
+     - libpng ................ PNG Reference Library License v2
+     - libjpeg-turbo ......... IJG License, BSD 3-Clause, zlib License
+     - libwebp ............... BSD 3-Clause (plus WebM patent grant)
+     - zlib .................. zlib License
+     - FreeType .............. FreeType License (FTL)
+     - HarfBuzz .............. "Old MIT" License
+     - ICU (with icudtl.dat).. Unicode License (ICU 58 and later)
+     - Expat ................. MIT License
+     - Wuffs ................. Apache License 2.0
+   Img-to-SVG decodes PNG, JPEG and WebP images with these codecs.
+
+3. JAVA AND KOTLIN LIBRARIES (app\*.jar)
+   Listed below with the license declared in each library's Maven POM. They
+   are mostly Apache License 2.0 (Kotlin, kotlinx.coroutines, Jetpack Compose,
+   Compose Multiplatform, AndroidX, JetBrains annotations).

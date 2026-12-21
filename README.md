@@ -1,6 +1,16 @@
 # Img-to-SVG
 
-An offline Android app that turns a flat-color illustration into layered vector artwork for fabrication: one editable SVG/DXF layer per color plus a solid base silhouette that sits underneath. Everything runs on the device. The app requests no network or storage permissions, and projects never leave app-private storage unless you export them.
+Img-to-SVG runs offline on Android and Windows x64. It turns a flat-color illustration into layered vector artwork for fabrication: one editable SVG/DXF layer per color plus a solid base silhouette that sits underneath. Everything runs on the device. The Android app requests no network or storage permissions, and projects never leave app-private storage unless you export them.
+
+## Try the Windows build
+
+Get `Img-to-SVG-Windows-x64.zip` from the person sharing the build or [build it locally](SETUP.md#windows-desktop). Extract the whole ZIP and open `Img-to-SVG/Img-to-SVG.exe`. Keep the app and runtime folders beside it. Java is included.
+
+Drop a PNG, JPEG or WebP into the window and press **Ctrl+Enter**. Press **3** to compare the source and vector, **5** to inspect outlines and **1** to return to the assembled artwork. Scroll to zoom, drag to pan and double-click to fit. Press **F1** for shortcuts.
+
+Windows stores data under `%LOCALAPPDATA%\Img-to-SVG`. Use the File menu to save an editable `.imgsvg` package or project folder. Import a package or a folder's `project.json` with **Ctrl+Shift+O**. Android uses the same project files internally and has no package picker.
+
+We're looking for testers who work with layered artwork. When reporting a tracing problem, include the preset, layer mode, export format and a small example you can share.
 
 ## What the app does today
 
@@ -38,7 +48,7 @@ The conversion engine lives in a plain Kotlin/JVM module (`core`) and has no And
 - The versioned JSON project format (kotlinx.serialization), with validation.
 - Shared workflow rules: conversion options, import validation and messages, the editing session and export planning.
 
-The Android app adds the Compose UI and platform adapters (decoding, document access, storage location, rendering, lifecycle) on top of this module. A Windows desktop app is planned on the same engine and project format. [ARCHITECTURE.md](ARCHITECTURE.md) describes the module boundary and adapters.
+The Android app adds the Compose UI and platform adapters (decoding, document access, storage location, rendering, lifecycle) on top of this module. Windows uses the same engine and project format. [ARCHITECTURE.md](ARCHITECTURE.md) describes the module boundary and adapters.
 
 ```kotlin
 import dev.ghosticus.vectorlayers.core.*
@@ -66,7 +76,8 @@ Bare `Settings()` keeps the legacy Separated behavior for existing callers. Each
 
 See [SETUP.md](SETUP.md) for the pinned Windows toolchain. `.\scripts\build.ps1` runs these:
 
-- 66 JVM tests covering the engine, presets, stacked layers, project format, storage recovery, edits, exports, image-file integrity, the shared workflow and the platform boundary.
+- 70 core tests covering the engine, presets, stacked layers, project format, storage recovery, edits, exports, image-file integrity, the shared workflow and the platform boundary.
+- Desktop decoder, workflow and Compose UI tests, plus portable ZIP generation.
 - Android lint.
 - A debug APK build.
 
@@ -85,4 +96,4 @@ Designed for illustrations with clear, flat fills. Gradients, photos and fine sh
 
 ## Roadmap
 
-Planned, not implemented: a Windows desktop app, node and handle editing, path merge/split, freehand tools, multi-image projects. Cloud sync, accounts and ads are not planned. The project is under private development; a distribution license will be chosen before any public release.
+Future work includes node and handle editing, path merge/split, freehand tools, multi-image projects. Cloud sync, accounts and ads are not planned. The project is under private development; a distribution license will be chosen before any public release.

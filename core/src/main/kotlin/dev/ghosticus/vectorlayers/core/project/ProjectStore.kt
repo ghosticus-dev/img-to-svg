@@ -33,6 +33,9 @@ data class DamagedProject(val id: String, val reason: String)
 
 data class ProjectListing(val projects: List<ProjectSummary>, val damaged: List<DamagedProject>)
 
+/** A project added from a package or folder. [newId] is true when its id was already in the library. */
+data class ImportedProject(val project: Project, val newId: Boolean)
+
 /** [recoveredFromBackup] is true when the latest save was unreadable and the previous one was used. */
 data class LoadedProject(val project: Project, val recoveredFromBackup: Boolean)
 
@@ -222,6 +225,62 @@ class ProjectStore(val root: Path, private val clock: () -> Long = System::curre
     }
 
     fun thumbnail(id: String): Path? = dirOf(id).resolve(THUMBNAIL).takeIf { Files.isRegularFile(it) }
+
+    /**
+     * The files that make up a complete copy of project [id], read and validated: the verified
+     * source, the immutable original, the current state (re-encoded from what was loaded, so a
+     * recovered backup is carried rather than a damaged file) and the thumbnail when present.
+     */
+    @Synchronized
+    fun exportFiles(id: String): Map<String, ByteArray> {
+        val dir = dirOf(id)
+        val project = load(id).project
+        val files = LinkedHashMap<String, ByteArray>()
+        files[project.source.fileName] = readSource(id)
+        files[ORIGINAL] = Files.readAllBytes(dir.resolve(ORIGINAL))
+        files[STATE] = ProjectCodec.encodeProject(project)
+        dir.resolve(THUMBNAIL).takeIf { Files.isRegularFile(it) }?.let { files[THUMBNAIL] = Files.readAllBytes(it) }
+        return files
+    }
+
+    /**
+     * Adds a project copied from elsewhere (another device, a package or a folder) after checking
+     * it completely: both documents decode and agree, and the source matches its checksum. If the
+     * library already holds a project with the same id, the copy gets a new id, so nothing is
+     * overwritten. Like [create], the folder is assembled in staging and moved into place in one step.
+     */
+    @Synchronized
+    fun importFiles(files: Map<String, ByteArray>): ImportedProject {
+        val stateBytes = files[STATE] ?: throw ProjectFormatException("project.json is missing")
+        val originalBytes = files[ORIGINAL] ?: throw ProjectFormatException("original.json is missing")
+        val summary = ProjectCodec.decodeProject(stateBytes, null)
+        val original = ProjectCodec.decodeOriginal(originalBytes, summary.id)
+        val project = ProjectCodec.decodeProject(stateBytes, original)
+        val source = files[project.source.fileName] ?: throw ProjectFormatException("${project.source.fileName} is missing")
+        if (source.size.toLong() != project.source.byteSize || sha256(source) != project.source.sha256)
+            throw ProjectFormatException("The source image does not match its checksum")
+        val unexpected = files.keys - setOf(STATE, ORIGINAL, THUMBNAIL, project.source.fileName)
+        if (unexpected.isNotEmpty()) throw ProjectFormatException("Unexpected file ${unexpected.first()}")
+        val thumbnail = files[THUMBNAIL]?.takeIf { it.size >= 8 && it[0] == 0x89.toByte() && it[1] == 'P'.code.toByte() }
+
+        val renamed = Files.exists(root.resolve(project.id))
+        val id = if (renamed) UUID.randomUUID().toString() else project.id
+        val adopted = if (renamed) project.copy(id = id, revision = 0) else project
+        val work = staging.resolve(id)
+        Files.createDirectories(work)
+        try {
+            writeDurable(work.resolve(adopted.source.fileName), source)
+            writeDurable(work.resolve(ORIGINAL),
+                if (renamed) ProjectCodec.encodeOriginal(id, adopted.createdAt, adopted.source, original) else originalBytes)
+            writeDurable(work.resolve(STATE), if (renamed) ProjectCodec.encodeProject(adopted) else stateBytes)
+            thumbnail?.let { writeDurable(work.resolve(THUMBNAIL), it) }
+            move(work, root.resolve(id))
+        } catch (e: Throwable) {
+            deleteTree(work)
+            throw e
+        }
+        return ImportedProject(load(id).project, renamed)
+    }
 
     // ---- Internals ----
 

@@ -28,6 +28,6 @@ if (-not (Test-Path -LiteralPath $localProperties) -or ((Get-Content -Raw -Liter
 }
 Push-Location -LiteralPath $root
 try {
-    & $wrapper :core:test :app:assembleDebug :app:lintDebug
+    & $wrapper :core:test :desktop:test :desktop:portableZip :app:assembleDebug :app:lintDebug
     if ($LASTEXITCODE -ne 0) { throw "Build or verification failed ($LASTEXITCODE)." }
 } finally { Pop-Location }

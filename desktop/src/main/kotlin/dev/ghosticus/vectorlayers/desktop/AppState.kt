@@ -1,0 +1,756 @@
+package dev.ghosticus.vectorlayers.desktop
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import dev.ghosticus.vectorlayers.core.Converter
+import dev.ghosticus.vectorlayers.core.project.EditResult
+import dev.ghosticus.vectorlayers.core.project.ExportPlan
+import dev.ghosticus.vectorlayers.core.project.ExportPrefs
+import dev.ghosticus.vectorlayers.core.project.ExportRequest
+import dev.ghosticus.vectorlayers.core.project.ExportScope
+import dev.ghosticus.vectorlayers.core.project.LayerEdit
+import dev.ghosticus.vectorlayers.core.project.Project
+import dev.ghosticus.vectorlayers.core.project.ProjectExport
+import dev.ghosticus.vectorlayers.core.project.ProjectFormatException
+import dev.ghosticus.vectorlayers.core.project.ProjectListing
+import dev.ghosticus.vectorlayers.core.project.ProjectPackage
+import dev.ghosticus.vectorlayers.core.project.ProjectStore
+import dev.ghosticus.vectorlayers.core.project.ProjectSummary
+import dev.ghosticus.vectorlayers.core.workflow.BackgroundChoice
+import dev.ghosticus.vectorlayers.core.workflow.ConversionMessages
+import dev.ghosticus.vectorlayers.core.workflow.ConversionOptions
+import dev.ghosticus.vectorlayers.core.workflow.ConversionProgress
+import dev.ghosticus.vectorlayers.core.workflow.ImageImport
+import dev.ghosticus.vectorlayers.core.workflow.ImportException
+import dev.ghosticus.vectorlayers.core.workflow.ImportedSource
+import dev.ghosticus.vectorlayers.core.workflow.ProjectSession
+import dev.ghosticus.vectorlayers.desktop.platform.DesktopDialogs
+import dev.ghosticus.vectorlayers.desktop.platform.DesktopEnvironment
+import dev.ghosticus.vectorlayers.desktop.platform.DesktopFiles
+import dev.ghosticus.vectorlayers.desktop.platform.Images
+import dev.ghosticus.vectorlayers.desktop.platform.PathCache
+import dev.ghosticus.vectorlayers.desktop.platform.SkiaRasterDecoder
+import dev.ghosticus.vectorlayers.desktop.platform.Thumbnails
+import dev.ghosticus.vectorlayers.desktop.ui.CanvasState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Locale
+
+enum class Screen { LIBRARY, WORKSPACE }
+
+enum class ViewMode(val label: String, val help: String) {
+    VECTOR("Vector", "All visible layers, as they will be exported"),
+    ORIGINAL("Original", "The imported image"),
+    COMPARE("Compare", "Original on the left, vector on the right of the divider"),
+    LAYER("Layer", "The selected layer alone, with the others faint"),
+    OUTLINES("Outlines", "Cut paths only; the selected layer is highlighted")
+}
+
+enum class SaveStatus { SAVED, PENDING, FAILED }
+
+/** A message for the status area, with an optional action such as revealing an exported file. */
+data class Notice(val id: Int, val text: String, val actionLabel: String? = null, val action: (() -> Unit)? = null)
+
+/** Dialogs any part of the window (or a keyboard shortcut) can ask for; one shows at a time. */
+sealed interface UiDialog {
+    data class RenameLayer(val id: String) : UiDialog
+    data class RecolorLayer(val id: String) : UiDialog
+    data object RenameProject : UiDialog
+    data object ConfirmReset : UiDialog
+    data class RenameLibraryProject(val id: String, val name: String) : UiDialog
+    data class DeleteLibraryProject(val id: String, val name: String) : UiDialog
+    data object Shortcuts : UiDialog
+    data object About : UiDialog
+}
+
+/** A decoded image waiting for conversion, with a displayable preview. */
+class StagedImage(val source: ImportedSource, val preview: ImageBitmap)
+
+/** What the last conversion cost, for the status bar and the log. */
+data class ConversionStats(val millis: Long, val peakHeapMb: Double, val layers: Int)
+
+/**
+ * The desktop application's state and actions. Everything the window shows is Compose state read
+ * on the UI thread; slow work (decoding, conversion, saving, export) runs on background
+ * dispatchers. All rules and data handling come from `core`; this class only sequences them
+ * and supplies the desktop adapters: Skia decoding, native file dialogs and a per-user store.
+ */
+class AppState(
+    val env: DesktopEnvironment,
+    private val dialogs: DesktopDialogs,
+    private val main: CoroutineDispatcher = Dispatchers.Main,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val compute: CoroutineDispatcher = Dispatchers.Default,
+    private val saveDelayMs: Long = 350
+) {
+    val store = ProjectStore(env.projectsDir)
+    val paths = PathCache()
+    private val scope = CoroutineScope(SupervisorJob() + main)
+    private val background = CoroutineScope(SupervisorJob() + io)
+
+    var screen by mutableStateOf(Screen.LIBRARY)
+        private set
+
+    // ---- Notices ----
+    val notices = MutableSharedFlow<Notice>(extraBufferCapacity = 16)
+    var lastNotice by mutableStateOf<Notice?>(null)
+        private set
+    private var noticeCount = 0
+
+    fun say(text: String, actionLabel: String? = null, action: (() -> Unit)? = null) {
+        val notice = Notice(++noticeCount, text, actionLabel, action)
+        lastNotice = notice
+        notices.tryEmit(notice)
+    }
+
+    var dialog by mutableStateOf<UiDialog?>(null)
+
+    // ---- Library ----
+    var library by mutableStateOf<ProjectListing?>(null)
+        private set
+    var lastOpenedId by mutableStateOf(env.setting(LAST_PROJECT))
+        private set
+    private val thumbnailCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, ImageBitmap?>>()
+    private var recovered = false
+
+    fun refreshLibrary(): Job = scope.launch {
+        library = try {
+            withContext(io) {
+                if (!recovered) { store.recover(); recovered = true }
+                store.list()
+            }
+        } catch (e: Exception) {
+            say("Could not read saved projects: ${e.message}")
+            ProjectListing(emptyList(), emptyList())
+        }
+    }
+
+    /** The project's stored thumbnail, decoded once per modification. */
+    suspend fun loadThumbnail(summary: ProjectSummary): ImageBitmap? {
+        thumbnailCache[summary.id]?.let { (modified, image) -> if (modified == summary.modifiedAt) return image }
+        val path = summary.thumbnail ?: return null
+        val image = withContext(io) { runCatching { Images.decode(Files.readAllBytes(path)) }.getOrNull() }
+        thumbnailCache[summary.id] = summary.modifiedAt to image
+        return image
+    }
+
+    fun renameProject(id: String, name: String) = libraryAction("Renamed") { store.rename(id, name) }
+    fun duplicateProject(id: String) = libraryAction("Duplicated") { store.duplicate(id) }
+    fun deleteProject(id: String) = libraryAction("Deleted") {
+        store.delete(id)
+        if (lastOpenedId == id) {
+            env.setSetting(LAST_PROJECT, null)
+            lastOpenedId = null
+        }
+    }
+
+    private fun libraryAction(done: String, action: () -> Unit): Job = scope.launch {
+        try {
+            withContext(io) { action() }
+            say(done)
+        } catch (e: IllegalArgumentException) {
+            say(e.message ?: "Invalid input")
+        } catch (e: Exception) {
+            say("That did not work: ${e.message}")
+        }
+        refreshLibrary().join()
+    }
+
+    // ---- Moving projects between libraries and platforms ----
+    fun importProjectDialog(): Job? {
+        val path = dialogs.openProject(env.setting(LAST_PROJECT_DIR)?.let { Path.of(it) }) ?: return null
+        return importProject(path)
+    }
+
+    /** Adds a package (.imgsvg), a project folder, or the folder of a chosen project.json, then opens it. */
+    fun importProject(path: Path): Job = scope.launch {
+        try {
+            val imported = withContext(io) {
+                val name = path.fileName?.toString().orEmpty()
+                when {
+                    Files.isDirectory(path) -> ProjectPackage.importFolder(store, path)
+                    name.equals(ProjectStore.STATE, ignoreCase = true) -> ProjectPackage.importFolder(store, path.toAbsolutePath().parent)
+                    else -> Files.newInputStream(path).buffered().use { ProjectPackage.read(store, it) }
+                }
+            }
+            env.setSetting(LAST_PROJECT_DIR, path.toAbsolutePath().parent?.toString())
+            say(if (imported.newId) "Imported “${imported.project.name}” as a copy; the library already had this project."
+                else "Imported “${imported.project.name}”")
+            refreshLibrary().join()
+            openProject(imported.project.id).join()
+        } catch (e: ProjectFormatException) {
+            say("This project could not be imported: ${e.message}")
+        } catch (e: Exception) {
+            say("This project could not be imported: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    /** Saves project [id] as a single portable package. */
+    fun exportProjectPackage(id: String): Job? {
+        val name = runCatching { store.load(id).project.name }.getOrNull() ?: return null
+        val target = dialogs.saveFile(env.setting(LAST_PROJECT_DIR)?.let { Path.of(it) },
+            "${ProjectExport.fileStem(name)}.${ProjectPackage.EXTENSION}", ProjectPackage.EXTENSION) ?: return null
+        return scope.launch {
+            if (project?.id == id) flushSave()
+            try {
+                withContext(io) {
+                    val tmp = target.resolveSibling(".${target.fileName}.${System.nanoTime()}.tmp")
+                    try {
+                        Files.newOutputStream(tmp).buffered().use { ProjectPackage.write(store, id, it) }
+                        Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                    } finally {
+                        Files.deleteIfExists(tmp)
+                    }
+                }
+                env.setSetting(LAST_PROJECT_DIR, target.parent?.toString())
+                say("Saved package ${target.fileName}", "Show") { reveal(target) }
+            } catch (e: Exception) {
+                say("The package could not be written: ${e.message}")
+            }
+        }
+    }
+
+    /** Copies project [id] as a plain project folder (the same layout every platform stores). */
+    fun exportProjectFolder(id: String): Job? {
+        val name = runCatching { store.load(id).project.name }.getOrNull() ?: return null
+        val requested = dialogs.saveFolder(env.setting(LAST_PROJECT_DIR)?.let { Path.of(it) },
+            "${ProjectExport.fileStem(name)}-project") ?: return null
+        return scope.launch {
+            if (project?.id == id) flushSave()
+            try {
+                val folder = withContext(io) {
+                    var target = requested
+                    var n = 2
+                    while (Files.exists(target)) target = requested.resolveSibling("${requested.fileName} (${n++})")
+                    ProjectPackage.writeFolder(store, id, target)
+                    target
+                }
+                say("Saved project folder ${folder.fileName}", "Show") { reveal(folder) }
+            } catch (e: Exception) {
+                say("The project folder could not be written: ${e.message}")
+            }
+        }
+    }
+
+    // ---- Import and conversion settings ----
+    var importing by mutableStateOf(false)
+        private set
+    var staged by mutableStateOf<StagedImage?>(null)
+        private set
+    var importError by mutableStateOf<String?>(null)
+        private set
+    var options by mutableStateOf(ConversionOptions())
+    val progress = MutableStateFlow<ConversionProgress?>(null)
+    var conversionError by mutableStateOf<String?>(null)
+        private set
+    var lastConversion by mutableStateOf<ConversionStats?>(null)
+        private set
+    private var convertJob: Job? = null
+    var regenerating by mutableStateOf<Project?>(null)
+        private set
+    val converting get() = convertJob?.isActive == true
+
+    fun openImageDialog(): Job? {
+        if (importing || converting) return null
+        val path = dialogs.openImage(env.setting(LAST_IMAGE_DIR)?.let { Path.of(it) }) ?: return null
+        return importImage(path)
+    }
+
+    /** Reads and validates an image file, then shows the conversion settings for it. */
+    fun importImage(path: Path): Job? {
+        if (importing || converting) return null
+        importing = true
+        importError = null
+        conversionError = null
+        return scope.launch {
+            if (project != null) closeProject(toLibrary = false).join()
+            regenerating = null
+            staged = null
+            screen = Screen.WORKSPACE
+            try {
+                val image = withContext(io) {
+                    val bytes = DesktopFiles.readImage(path)
+                    val source = ImageImport.decode(bytes, path.fileName.toString(), SkiaRasterDecoder)
+                    StagedImage(source, Images.preview(source.raster))
+                }
+                staged = image
+                options = ConversionOptions(name = image.source.suggestedName)
+                env.setSetting(LAST_IMAGE_DIR, path.toAbsolutePath().parent?.toString())
+            } catch (e: ImportException) {
+                importError = e.message
+            } catch (e: OutOfMemoryError) {
+                importError = "Not enough memory to open this image."
+            } catch (e: Exception) {
+                importError = "The image could not be opened."
+                env.log("import failed: $e")
+            } finally {
+                importing = false
+            }
+        }
+    }
+
+    /** Files dropped on the window: an image starts a new project; a package or project folder is imported. */
+    fun handleDrop(paths: List<Path>) {
+        val path = paths.firstOrNull() ?: return
+        val name = path.fileName?.toString().orEmpty().lowercase(Locale.ROOT)
+        when {
+            Files.isDirectory(path) || name.endsWith(".${ProjectPackage.EXTENSION}") || name == ProjectStore.STATE -> importProject(path)
+            else -> importImage(path)
+        }
+        if (paths.size > 1) say("Only the first of ${paths.size} dropped files was opened.")
+    }
+
+    fun pickBackground(x: Int, y: Int) {
+        val img = staged ?: return
+        if (converting || x !in 0 until img.source.width || y !in 0 until img.source.height) return
+        options = options.copy(background = BackgroundChoice.MANUAL, manualRgb = img.source.pixel(x, y) and 0xffffff)
+    }
+
+    fun convert(): Job? {
+        val img = staged ?: return null
+        if (converting) return null
+        val name = try { Project.cleanName(options.name.ifBlank { "Untitled" }) } catch (e: IllegalArgumentException) {
+            conversionError = e.message
+            return null
+        }
+        val settings = options.toSettings()
+        val previous = regenerating
+        conversionError = null
+        progress.value = ConversionProgress("Preparing", 0f)
+        val job = scope.launch {
+            val sampler = MemorySampler().also { it.start() }
+            val started = System.nanoTime()
+            try {
+                val (created, stats) = withContext(compute) {
+                    val job = coroutineContext.job
+                    val result = Converter().convert(img.source.raster, settings) { stage, fraction ->
+                        job.ensureActive()
+                        progress.value = ConversionProgress.of(stage, fraction)
+                    }
+                    ensureActive()
+                    val millis = (System.nanoTime() - started) / 1_000_000
+                    sampler.finish()
+                    progress.value = ConversionProgress("Saving project", 0.95f)
+                    // Saving is atomic; once started it completes even if the conversion is canceled.
+                    val project = withContext(io + NonCancellable) {
+                        store.create(name, img.source.toSourceImage(), img.source.bytes, result.original,
+                            previous?.export ?: ExportPrefs())
+                    }
+                    val stats = ConversionStats(millis, sampler.peakMb, result.original.layers.size)
+                    env.log(String.format(Locale.ROOT, "convert %s %dx%d %s/%s layers=%d segment=%.0fms trace=%.0fms total=%dms heapPeak=%.1fMB heapBase=%.1fMB",
+                        img.source.formatLabel, img.source.width, img.source.height, settings.preset, settings.layerMode,
+                        stats.layers, result.segmentationNs / 1e6, result.tracingNs / 1e6, millis, sampler.peakMb, sampler.baseMb))
+                    project to stats
+                }
+                writeThumbnail(created)
+                progress.value = null
+                lastConversion = stats
+                regenerating = null
+                staged = null
+                show(created, img.preview, recovered = false)
+                say(if (previous != null) "New version saved. “${previous.name}” is unchanged."
+                    else String.format(Locale.ROOT, "Converted in %.1f s and saved", stats.millis / 1000.0))
+            } catch (e: CancellationException) {
+                progress.value = null
+                say("Conversion canceled")
+            } catch (e: OutOfMemoryError) {
+                progress.value = null
+                conversionError = ConversionMessages.OUT_OF_MEMORY
+            } catch (e: Exception) {
+                progress.value = null
+                conversionError = ConversionMessages.describe(e)
+                env.log("conversion failed: $e")
+            } finally {
+                sampler.finish()
+            }
+        }
+        convertJob = job
+        return job
+    }
+
+    fun cancelConversion() {
+        val job = convertJob ?: return
+        if (!job.isActive) return
+        progress.value = progress.value?.copy(stage = "Canceling", cancelling = true)
+        job.cancel()
+    }
+
+    /** Opens the conversion settings for the open project's source. The project itself is left unchanged. */
+    fun regenerate(): Job? {
+        val current = project ?: return null
+        if (converting) return null
+        return scope.launch {
+            flushSave()
+            try {
+                val image = withContext(io) {
+                    val source = ImageImport.decode(store.readSource(current.id), current.source.displayName, SkiaRasterDecoder)
+                    StagedImage(source, sourceImage ?: Images.preview(source.raster))
+                }
+                regenerating = current
+                staged = image
+                importError = null
+                conversionError = null
+                options = ConversionOptions.from(current.original.settings, ConversionMessages.regeneratedName(current.name, Project.MAX_NAME))
+                detachProject()
+                screen = Screen.WORKSPACE
+            } catch (e: Exception) {
+                say("The stored image could not be read: ${e.message}")
+            }
+        }
+    }
+
+    /** Leaves the settings for a new conversion: back to the project being reconverted, or to the library. */
+    fun discardStaged(): Job = scope.launch {
+        if (converting) cancelConversion()
+        val back = regenerating
+        staged = null
+        importError = null
+        conversionError = null
+        regenerating = null
+        if (back != null) openProject(back.id).join() else goToLibrary()
+    }
+
+    // ---- Open project ----
+    var project by mutableStateOf<Project?>(null)
+        private set
+    @Volatile private var session: ProjectSession? = null
+    var canUndo by mutableStateOf(false)
+        private set
+    var canRedo by mutableStateOf(false)
+        private set
+    var selectedLayerId by mutableStateOf<String?>(null)
+    var viewMode by mutableStateOf(ViewMode.VECTOR)
+    var compareFraction by mutableFloatStateOf(0.5f)
+    var outlineBase by mutableStateOf(true)
+    var sourceImage by mutableStateOf<ImageBitmap?>(null)
+        private set
+    var saveStatus by mutableStateOf(SaveStatus.SAVED)
+        private set
+    var opening by mutableStateOf(false)
+        private set
+    /** Zoom and pan of the central canvas, shared by the toolbar, status bar and shortcuts. */
+    val canvas = CanvasState()
+
+    private val saveLock = Mutex()
+    private var pendingSave: Job? = null
+
+    fun openProject(id: String): Job = scope.launch {
+        if (opening) return@launch
+        if (project?.id == id && staged == null) { screen = Screen.WORKSPACE; return@launch }
+        opening = true
+        try {
+            if (project != null) closeProject(toLibrary = false).join()
+            val (loaded, image) = withContext(io) {
+                val loaded = store.load(id)
+                val bytes = store.readSource(id)
+                val image = try { Images.preview(SkiaRasterDecoder.decode(bytes)) } catch (e: Exception) { null }
+                loaded to image
+            }
+            staged = null
+            regenerating = null
+            show(loaded.project, image, loaded.recoveredFromBackup)
+        } catch (e: OutOfMemoryError) {
+            say("Not enough memory to open this project.")
+        } catch (e: Exception) {
+            say("This project could not be opened: ${e.message}")
+            refreshLibrary()
+        } finally {
+            opening = false
+        }
+    }
+
+    private fun show(p: Project, image: ImageBitmap?, recovered: Boolean) {
+        paths.clear()
+        project = p
+        session = ProjectSession(p)
+        syncHistory()
+        sourceImage = image
+        selectedLayerId = p.state.layers.lastOrNull { it.visible }?.id ?: p.state.layers.lastOrNull()?.id
+        viewMode = ViewMode.VECTOR
+        saveStatus = SaveStatus.SAVED
+        screen = Screen.WORKSPACE
+        lastOpenedId = p.id
+        env.setSetting(LAST_PROJECT, p.id)
+        canvas.fit()
+        if (recovered) say("The last save was incomplete. The previous saved state was restored.")
+    }
+
+    fun edit(edit: LayerEdit): EditResult {
+        val s = session ?: return EditResult.Unchanged
+        val result = s.apply(edit)
+        when (result) {
+            EditResult.Applied -> commit()
+            EditResult.Unchanged -> Unit
+            is EditResult.Rejected -> say(result.reason)
+        }
+        return result
+    }
+
+    fun undo() { if (session?.undo() == true) commit() }
+    fun redo() { if (session?.redo() == true) commit() }
+
+    fun resetToOriginal() {
+        val s = session ?: return
+        if (s.resetToOriginal() == EditResult.Applied) commit()
+        say("Reset to the original conversion. Undo restores your edits.")
+    }
+
+    fun renameOpenProject(name: String) {
+        val s = session ?: return
+        try { s.rename(name) } catch (e: IllegalArgumentException) {
+            say(e.message ?: "Invalid name")
+            return
+        }
+        commit()
+    }
+
+    // Layer shortcuts used by the panel, the menus and the keyboard.
+    private fun selected() = selectedLayerId?.let { project?.state?.layer(it) }
+    fun toggleVisible(id: String? = selectedLayerId) { project?.state?.layer(id ?: return)?.let { edit(LayerEdit.SetVisible(it.id, !it.visible)) } }
+    fun toggleLocked(id: String? = selectedLayerId) { project?.state?.layer(id ?: return)?.let { edit(LayerEdit.SetLocked(it.id, !it.locked)) } }
+    fun moveLayer(offset: Int, id: String? = selectedLayerId) { edit(LayerEdit.Move(id ?: return, offset)) }
+    fun deleteLayer(id: String? = selectedLayerId) {
+        val layer = project?.state?.layer(id ?: return) ?: return
+        if (edit(LayerEdit.Delete(layer.id)) == EditResult.Applied) say("Deleted “${layer.name}”", "Undo") { undo() }
+    }
+
+    /** Moves the selection through the stack; positive goes up (toward the top layer). */
+    fun selectAdjacent(direction: Int) {
+        val layers = project?.state?.layers ?: return
+        if (layers.isEmpty()) return
+        val index = layers.indexOfFirst { it.id == selectedLayerId }
+        selectedLayerId = layers[(if (index < 0) layers.lastIndex else index + direction).coerceIn(0, layers.lastIndex)].id
+    }
+
+    fun showBaseAlone() {
+        val base = project?.state?.backing ?: run { say("This project has no base silhouette"); return }
+        selectedLayerId = base.id
+        viewMode = ViewMode.LAYER
+    }
+
+
+    private fun commit() {
+        val s = session ?: return
+        project = s.project
+        syncHistory()
+        val state = s.project.state
+        if (selectedLayerId != null && state.layer(selectedLayerId!!) == null) selectedLayerId = state.layers.lastOrNull()?.id
+        if (s.isDirty) scheduleSave()
+    }
+
+    private fun syncHistory() {
+        canUndo = session?.canUndo == true
+        canRedo = session?.canRedo == true
+    }
+
+    private fun scheduleSave() {
+        saveStatus = SaveStatus.PENDING
+        pendingSave?.cancel()
+        pendingSave = background.launch {
+            delay(saveDelayMs)
+            flushSave()
+        }
+    }
+
+    /** Writes the latest state if it changed. Safe to call from any coroutine. */
+    suspend fun flushSave(): Unit = withContext(io) {
+        saveLock.withLock {
+            val s = session ?: return@withLock
+            val ticket = s.saveTicket() ?: return@withLock
+            try {
+                val stored = store.save(ticket.project)
+                s.saved(ticket, stored)
+                withContext(main) {
+                    if (session === s) {
+                        project = s.project
+                        saveStatus = if (s.isDirty) SaveStatus.PENDING else SaveStatus.SAVED
+                    }
+                }
+                writeThumbnail(stored)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                env.log("save failed: $e")
+                withContext(main) {
+                    saveStatus = SaveStatus.FAILED
+                    say("Changes could not be saved: ${e.message}")
+                }
+            }
+        }
+    }
+
+    /** Saves now (Ctrl+S). Projects also save automatically after every change. */
+    fun saveNow(): Job = scope.launch {
+        pendingSave?.cancel()
+        flushSave()
+        if (project != null && saveStatus == SaveStatus.SAVED) say("All changes are saved")
+    }
+
+    private suspend fun writeThumbnail(p: Project) = withContext(io) {
+        try { store.writeThumbnail(p.id, Thumbnails.render(p)) } catch (e: Exception) { env.log("thumbnail failed: $e") }
+    }
+
+    private fun detachProject() {
+        project = null
+        session = null
+        sourceImage = null
+        paths.clear()
+        canUndo = false
+        canRedo = false
+    }
+
+    fun closeProject(toLibrary: Boolean = true): Job = scope.launch {
+        pendingSave?.cancel()
+        flushSave()
+        detachProject()
+        if (toLibrary) {
+            screen = Screen.LIBRARY
+            refreshLibrary().join()
+        }
+    }
+
+    fun goToLibrary() {
+        when {
+            staged != null || importError != null || importing -> {
+                if (converting) cancelConversion()
+                staged = null
+                importError = null
+                regenerating = null
+                screen = Screen.LIBRARY
+                refreshLibrary()
+            }
+            project != null -> closeProject()
+            else -> { screen = Screen.LIBRARY; refreshLibrary() }
+        }
+    }
+
+    // ---- Export ----
+    var exporting by mutableStateOf(false)
+        private set
+    var lastExport by mutableStateOf<Path?>(null)
+        private set
+
+    fun updateExport(prefs: ExportPrefs) {
+        val s = session ?: return
+        if (s.updateExport(prefs)) commit()
+    }
+
+    /**
+     * Renders the files in memory from the current edits, asks where to put them and writes them.
+     * With [layerId], exports that one layer with the current format and size settings.
+     */
+    fun export(layerId: String? = null): Job? {
+        val p = project ?: return null
+        if (exporting) return null
+        exporting = true
+        return scope.launch {
+            try {
+                val selected = layerId ?: selectedLayerId
+                val plan = withContext(compute) {
+                    if (layerId == null) ExportPlan.of(p, selected) else {
+                        val prefs = p.export
+                        val files = ProjectExport.render(p, ExportRequest(prefs.format, ExportScope.SELECTED_LAYER, prefs.unit,
+                            prefs.width, prefs.flatnessPx, false, layerId))
+                        ExportPlan(files, null)
+                    }
+                }
+                val startDir = env.setting(LAST_EXPORT_DIR)?.let { Path.of(it) }
+                val ext = p.export.format.extension
+                if (plan.single) {
+                    val file = plan.files.single()
+                    val target = dialogs.saveFile(startDir, file.name, ext)
+                    if (target == null) { say("Export canceled. Nothing was written."); return@launch }
+                    withContext(io) { DesktopFiles.writeSingle(target, file) }
+                    env.setSetting(LAST_EXPORT_DIR, target.parent?.toString())
+                    lastExport = target
+                    say("Exported ${target.fileName}", "Show") { reveal(target) }
+                } else {
+                    val requested = dialogs.saveFolder(startDir, plan.folderName ?: "export")
+                    if (requested == null) { say("Export canceled. Nothing was written."); return@launch }
+                    val folder = withContext(io) { DesktopFiles.writeFolder(requested, plan.files) }
+                    env.setSetting(LAST_EXPORT_DIR, folder.parent?.toString())
+                    lastExport = folder
+                    say("Exported ${plan.files.size} files to “${folder.fileName}”", "Show") { reveal(folder) }
+                }
+                env.log("export ${plan.files.joinToString { "${it.name}:${it.text.length}" }}")
+            } catch (e: IllegalArgumentException) {
+                say(e.message ?: "Export failed")
+            } catch (e: DesktopFiles.WriteException) {
+                say(e.message ?: "Export failed")
+            } catch (e: Exception) {
+                say("Export failed: ${e.message}")
+            } finally {
+                exporting = false
+            }
+        }
+    }
+
+    /** Opens Explorer with [path] selected. */
+    fun reveal(path: Path) {
+        try {
+            if (System.getProperty("os.name").startsWith("Windows")) {
+                ProcessBuilder("explorer.exe", if (Files.isDirectory(path)) path.toString() else "/select,$path").start()
+            } else java.awt.Desktop.getDesktop().open((if (Files.isDirectory(path)) path else path.parent).toFile())
+        } catch (e: Exception) {
+            say("Could not open the folder: ${e.message}")
+        }
+    }
+
+    // ---- Lifecycle ----
+    /** Called when the window closes: stops work and writes any unsaved change before exit. */
+    suspend fun shutdown() {
+        convertJob?.cancel()
+        pendingSave?.cancel()
+        withTimeoutOrNull(15_000) { flushSave() }
+        scope.cancel()
+        background.cancel()
+    }
+
+    /** Samples heap use during a conversion, as the Android app does for its log. */
+    private class MemorySampler : Thread("conversion-memory") {
+        init { isDaemon = true }
+        @Volatile private var running = true
+        private val runtime = Runtime.getRuntime()
+        private fun used() = runtime.totalMemory() - runtime.freeMemory()
+        val baseMb = used() / 1e6
+        @Volatile var peakMb = baseMb
+
+        override fun run() {
+            while (running) {
+                peakMb = maxOf(peakMb, used() / 1e6)
+                try { sleep(5) } catch (e: InterruptedException) { return }
+            }
+        }
+
+        fun finish() { running = false }
+    }
+
+    companion object {
+        const val LAST_PROJECT = "lastProject"
+        const val LAST_IMAGE_DIR = "lastImageFolder"
+        const val LAST_EXPORT_DIR = "lastExportFolder"
+        const val LAST_PROJECT_DIR = "lastProjectFolder"
+    }
+}

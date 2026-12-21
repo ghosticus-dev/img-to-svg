@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Img-to-SVG"
-include(":app", ":core")
+include(":app", ":core", ":desktop")

@@ -14,3 +14,7 @@ PHASE_I_REPORT.md
 PHASE_IA_REPORT.md
 PHASE_II_REPORT.md
 fixtures/outputs/
+PHASE_IIA_REPORT.md
+PHASE_IIA_HANDOFF.md
+# Projects pulled from an Android device for cross-platform checks (local project data).
+fixtures/android-projects/
