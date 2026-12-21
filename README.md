@@ -4,7 +4,7 @@ Img-to-SVG runs offline on Android and Windows x64. It turns a flat-color illust
 
 ## Try the Windows build
 
-Get `Img-to-SVG-Windows-x64.zip` from the person sharing the build or [build it locally](SETUP.md#windows-desktop). Extract the whole ZIP and open `Img-to-SVG/Img-to-SVG.exe`. Keep the app and runtime folders beside it. Java is included.
+Download `Img-to-SVG-Windows-x64.zip` from the [official v0.3.0 release](https://github.com/ghosticus-dev/img-to-svg/releases/tag/v0.3.0), or [build it locally](SETUP.md#windows-desktop). Extract the whole ZIP and open `Img-to-SVG/Img-to-SVG.exe`. Keep the app and runtime folders beside it. Java is included.
 
 Drop a PNG, JPEG or WebP into the window and press **Ctrl+Enter**. Press **3** to compare the source and vector, **5** to inspect outlines and **1** to return to the assembled artwork. Scroll to zoom, drag to pan and double-click to fit. Press **F1** for shortcuts.
 
@@ -97,4 +97,8 @@ Designed for illustrations with clear, flat fills. Gradients, photos and fine sh
 
 ## Roadmap
 
-Future work includes node and handle editing, path merge/split, freehand tools, multi-image projects. Cloud sync, accounts and ads are not planned. The project is under private development; a distribution license will be chosen before any public release.
+Future work includes node and handle editing, path merge/split, freehand tools, multi-image projects. Cloud sync, accounts and ads are not planned. Official builds are available on [GitHub Releases](https://github.com/ghosticus-dev/img-to-svg/releases).
+
+## License
+
+Img-to-SVG is licensed under the [Apache License 2.0](LICENSE). Bundled third-party components retain their respective licenses; see the distribution''s third-party notices and runtime legal files.
