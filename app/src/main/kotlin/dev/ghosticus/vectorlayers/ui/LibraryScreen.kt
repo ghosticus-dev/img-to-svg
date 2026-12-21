@@ -72,12 +72,25 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-fun LibraryScreen(vm: AppViewModel, snackbar: SnackbarHostState, onImport: () -> Unit) {
+fun LibraryScreen(
+    vm: AppViewModel,
+    snackbar: SnackbarHostState,
+    onImport: () -> Unit,
+    onImportPackage: () -> Unit = {},
+    onExportPackage: (String) -> Unit = {}
+) {
     val listing = vm.library
     var renaming by rememberSaveable { mutableStateOf<String?>(null) }
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Img-to-SVG", fontWeight = FontWeight.SemiBold) }) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Img-to-SVG", fontWeight = FontWeight.SemiBold) },
+                actions = {
+                    TextButton(onClick = onImportPackage) { Text("Import .imgsvg") }
+                }
+            )
+        },
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
             if (listing?.projects?.isNotEmpty() == true) ExtendedFloatingActionButton(
@@ -112,7 +125,8 @@ fun LibraryScreen(vm: AppViewModel, snackbar: SnackbarHostState, onImport: () ->
                     }
                     items(listing.projects, key = { it.id }) { p ->
                         ProjectCard(p, onOpen = { vm.openProject(p.id) }, onRename = { renaming = p.id },
-                            onDuplicate = { vm.duplicateProject(p.id) }, onDelete = { deleting = p.id })
+                            onDuplicate = { vm.duplicateProject(p.id) }, onExportPackage = { onExportPackage(p.id) },
+                            onDelete = { deleting = p.id })
                     }
                     if (listing.damaged.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                         Column {
@@ -226,7 +240,14 @@ private fun ResumeCard(p: ProjectSummary, onOpen: () -> Unit) {
 }
 
 @Composable
-private fun ProjectCard(p: ProjectSummary, onOpen: () -> Unit, onRename: () -> Unit, onDuplicate: () -> Unit, onDelete: () -> Unit) {
+private fun ProjectCard(
+    p: ProjectSummary,
+    onOpen: () -> Unit,
+    onRename: () -> Unit,
+    onDuplicate: () -> Unit,
+    onExportPackage: () -> Unit,
+    onDelete: () -> Unit
+) {
     var menu by remember { mutableStateOf(false) }
     OutlinedCard(Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
         Thumb(p, Modifier.fillMaxWidth().aspectRatio(1f).padding(8.dp))
@@ -243,6 +264,7 @@ private fun ProjectCard(p: ProjectSummary, onOpen: () -> Unit, onRename: () -> U
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { Icon(AppIcons.Edit, null) }, onClick = { menu = false; onRename() })
                     DropdownMenuItem(text = { Text("Duplicate") }, leadingIcon = { Icon(AppIcons.Copy, null) }, onClick = { menu = false; onDuplicate() })
+                    DropdownMenuItem(text = { Text("Export .imgsvg") }, leadingIcon = { Icon(AppIcons.Export, null) }, onClick = { menu = false; onExportPackage() })
                     DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(AppIcons.Delete, null) }, onClick = { menu = false; onDelete() })
                 }
             }

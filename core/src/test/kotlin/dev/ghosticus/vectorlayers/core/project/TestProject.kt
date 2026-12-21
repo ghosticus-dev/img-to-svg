@@ -331,7 +331,8 @@ class TestProject {
             ProjectExport.render(reopened, ExportRequest(VectorFormat.DXF, ExportScope.VISIBLE_COMBINED, singlePass = true))
         }
         assertFailsWith<ExportException> { ProjectExport.render(reopened, ExportRequest(VectorFormat.SVG, ExportScope.SELECTED_LAYER)) }
-        val noBase = reopened.copy(state = reopened.state.apply(LayerEdit.Delete(reopened.state.backing!!.id)))
+        val unlocked = reopened.state.apply(LayerEdit.SetLocked(reopened.state.backing!!.id, false))
+        val noBase = reopened.copy(state = unlocked.apply(LayerEdit.Delete(reopened.state.backing!!.id)))
         assertFailsWith<ExportException> { ProjectExport.render(noBase, ExportRequest(VectorFormat.SVG, ExportScope.BACKING_ONLY)) }
         val allHidden = noBase.copy(state = EditState(noBase.state.layers.map { it.copy(visible = false) }))
         assertFailsWith<ExportException> { ProjectExport.render(allHidden, ExportRequest(VectorFormat.SVG, ExportScope.VISIBLE_COMBINED)) }
@@ -379,7 +380,8 @@ class TestProject {
 
     @Test fun exportIdsAreUniqueAndSafe() {
         val state = EditState.initial(convert())
-        val renamed = state.layers.fold(state) { s, l -> s.apply(LayerEdit.Rename(l.id, "1 <Same>")) }
+        val unlocked = state.backing?.let { state.apply(LayerEdit.SetLocked(it.id, false)) } ?: state
+        val renamed = unlocked.layers.fold(unlocked) { s, l -> s.apply(LayerEdit.Rename(l.id, "1 <Same>")) }
         val ids = ProjectExport.exportIds(renamed).values
         assertEquals(ids.size, ids.map { it.lowercase() }.toSet().size)
         assertTrue(ids.all { Regex("^[A-Za-z][A-Za-z0-9_]*$").matches(it) })

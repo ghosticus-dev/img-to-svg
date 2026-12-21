@@ -65,7 +65,7 @@ data class EditState(val layers: List<EditableLayer>) {
                     name = if (layer.isBacking) "Base silhouette" else names[i]!!,
                     rgb = layer.rgb,
                     visible = !snapshot.matchesBacking(layer),
-                    locked = false,
+                    locked = layer.isBacking,
                     rings = layer.rings
                 )
             })

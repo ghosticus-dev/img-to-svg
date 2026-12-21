@@ -47,12 +47,20 @@ private fun AppRoot(vm: AppViewModel) {
     // The system document picker grants access to the chosen file only; no storage permission is needed.
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { vm.onImagePicked(it) }
     val import = { picker.launch(ImageImporter.MIME_TYPES) }
+    val packageImportPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { vm.onPackagePicked(it) }
+    val importPackage = { packageImportPicker.launch(arrayOf("*/*")) }
+    val packageExportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) {
+        vm.onPackageExportDestination(it)
+    }
+    val exportPackage: (String) -> Unit = { id ->
+        vm.requestPackageExport(id) { suggestedName -> packageExportPicker.launch(suggestedName) }
+    }
     BackHandler(enabled = vm.screen != Screen.LIBRARY) { vm.back() }
     Crossfade(targetState = vm.screen, label = "screen") { screen ->
         when (screen) {
-            Screen.LIBRARY -> LibraryScreen(vm, snackbar, import)
+            Screen.LIBRARY -> LibraryScreen(vm, snackbar, import, importPackage, exportPackage)
             Screen.SETUP -> SetupScreen(vm, snackbar, import)
-            Screen.REVIEW -> ReviewScreen(vm, snackbar)
+            Screen.REVIEW -> ReviewScreen(vm, snackbar, exportPackage)
             Screen.EXPORT -> ExportScreen(vm, snackbar)
         }
     }

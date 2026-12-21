@@ -9,6 +9,8 @@ sealed interface LayerEdit {
     /** Positive moves toward the top of the stack. */
     data class Move(val id: String, val offset: Int) : LayerEdit
     data class Delete(val id: String) : LayerEdit
+    /** Replaces the rings of a single unlocked layer (shape, node, curve, or boolean edits). */
+    data class ReplaceRings(val id: String, val rings: List<dev.ghosticus.vectorlayers.core.Ring>) : LayerEdit
     /** Replaces the whole state, for example to reset to the original conversion. */
     data class Replace(val state: EditState) : LayerEdit
 }
@@ -60,6 +62,10 @@ fun EditState.apply(edit: LayerEdit): EditState {
         is LayerEdit.Delete -> {
             val (i, _) = unlocked(edit.id)
             EditState(layers.toMutableList().also { it.removeAt(i) })
+        }
+        is LayerEdit.ReplaceRings -> {
+            val (i, layer) = unlocked(edit.id)
+            replace(i, layer.copy(rings = edit.rings.toList()))
         }
         is LayerEdit.Replace -> edit.state
     }

@@ -152,10 +152,11 @@ private class EdgeIndex<T> {
 // then use the same tolerance on both sides of a narrow shared boundary.
 // A stacked backing is a separate sheet whose exterior coincides with the
 // color layers, so each fabrication group is validated on its own.
-internal fun Snapshot.cadPaths(requested: Double): Map<Ring,List<Vec>> {
+internal fun Snapshot.cadPaths(requested: Double, perLayer: Boolean = false, allowPerLayerFallback: Boolean = true): Map<Ring,List<Vec>> {
     val rings = layers.flatMap { it.rings }
     if (settings.preset == Preset.REFERENCE) return rings.associateWith { it.flatten(requested) }
-    val groups = layers.groupBy { it.kind }.values.map { group -> group.flatMap { it.rings } }
+    val groups = if (perLayer) layers.map { it.rings }
+        else layers.groupBy { it.kind }.values.map { group -> group.flatMap { it.rings } }
     var tolerance = requested
     while (true) {
         val paths = rings.associateWith { ring ->
@@ -164,7 +165,10 @@ internal fun Snapshot.cadPaths(requested: Double): Map<Ring,List<Vec>> {
         val bad = mutableSetOf<Ring>()
         for (group in groups) validateGroup(group, paths, bad)
         if (bad.isEmpty()) return paths
-        require(tolerance > 0.001) { "Unsafe DXF flattening" }
+        if (tolerance <= 0.001) {
+            if (!perLayer && allowPerLayerFallback) return cadPaths(requested, perLayer = true, allowPerLayerFallback = false)
+            require(false) { "Unsafe DXF flattening" }
+        }
         tolerance = max(0.001,tolerance*0.5)
     }
 }

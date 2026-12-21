@@ -18,12 +18,26 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import dev.ghosticus.vectorlayers.ImgToSvgApplication
 import dev.ghosticus.vectorlayers.core.Converter
+import dev.ghosticus.vectorlayers.core.LayerMode
+import dev.ghosticus.vectorlayers.core.edit.AnchorMode
+import dev.ghosticus.vectorlayers.core.edit.AnchorRef
+import dev.ghosticus.vectorlayers.core.edit.BooleanOps
+import dev.ghosticus.vectorlayers.core.edit.GeometryCommandResult
+import dev.ghosticus.vectorlayers.core.edit.GeometryCommands
+import dev.ghosticus.vectorlayers.core.edit.GeometryValidator
+import dev.ghosticus.vectorlayers.core.edit.ValidationIssue
+import dev.ghosticus.vectorlayers.core.edit.shapeDescendants
+import dev.ghosticus.vectorlayers.core.model.RasterSize
 import dev.ghosticus.vectorlayers.core.project.EditResult
+import dev.ghosticus.vectorlayers.core.project.EditState
 import dev.ghosticus.vectorlayers.core.project.ExportPlan
 import dev.ghosticus.vectorlayers.core.project.ExportPrefs
 import dev.ghosticus.vectorlayers.core.project.LayerEdit
 import dev.ghosticus.vectorlayers.core.project.Project
+import dev.ghosticus.vectorlayers.core.project.ProjectExport
+import dev.ghosticus.vectorlayers.core.project.ProjectFormatException
 import dev.ghosticus.vectorlayers.core.project.ProjectListing
+import dev.ghosticus.vectorlayers.core.project.ProjectPackage
 import dev.ghosticus.vectorlayers.core.project.ProjectStore
 import dev.ghosticus.vectorlayers.core.workflow.BackgroundChoice
 import dev.ghosticus.vectorlayers.core.workflow.ConversionMessages
@@ -51,6 +65,12 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 enum class Screen { LIBRARY, SETUP, REVIEW, EXPORT }
+
+enum class EditTool(val label: String) {
+    INSPECT("Inspect"),
+    SHAPE("Shape"),
+    NODE("Node")
+}
 
 enum class ViewMode(val label: String) {
     VECTOR("Vector"), ORIGINAL("Original"), COMPARE("Compare"), LAYER("Layer"), OUTLINES("Outlines")
@@ -260,6 +280,20 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     var selectedLayerId by mutableStateOf<String?>(null)
     var viewMode by mutableStateOf(ViewMode.VECTOR)
     var compareFraction by mutableFloatStateOf(0.5f)
+    // ---- Interactive Vector Editing (Phase III) ----
+    var editTool by mutableStateOf(EditTool.INSPECT)
+    var selectedShapes by mutableStateOf<Set<Int>>(emptySet())
+    var selectedHole by mutableStateOf<Int?>(null)
+    var selectedAnchors by mutableStateOf<Set<AnchorRef>>(emptySet())
+    var selectedSegment by mutableStateOf<Pair<Int, Int>?>(null)
+    var linkSharedBoundaries by mutableStateOf(false)
+    var fragmentThresholdPx2 by mutableStateOf(25.0)
+    var previewFragments by mutableStateOf(false)
+    var backingWarnings by mutableStateOf<List<ValidationIssue>>(emptyList())
+        private set
+    var previewState by mutableStateOf<EditState?>(null)
+        private set
+    val currentDisplayState: EditState? get() = previewState ?: project?.state
     var sourceBitmap by mutableStateOf<ImageBitmap?>(null)
         private set
     var saveStatus by mutableStateOf(SaveStatus.SAVED)
@@ -307,6 +341,9 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         sourceBitmap = bitmap
         selectedLayerId = p.state.layers.lastOrNull { it.visible }?.id ?: p.state.layers.lastOrNull()?.id
         viewMode = ViewMode.VECTOR
+        editTool = EditTool.INSPECT
+        clearSelection()
+        refreshBackingWarnings(p)
         saveStatus = SaveStatus.SAVED
         screen = Screen.REVIEW
         lastOpenedId = p.id
@@ -348,9 +385,324 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         val state = s.project.state
         project = s.project
         syncHistory()
-        if (selectedLayerId != null && state.layer(selectedLayerId!!) == null)
+        if (selectedLayerId != null && state.layer(selectedLayerId!!) == null) {
             selectedLayerId = state.layers.lastOrNull()?.id
+            clearSelection()
+        }
+        refreshBackingWarnings(s.project)
         if (s.isDirty) scheduleSave()
+    }
+
+    // ---- Phase III Editing Commands ----
+
+    fun projectSize(): RasterSize? = project?.let { RasterSize(it.source.width, it.source.height) }
+    fun projectLayerMode(): LayerMode = project?.original?.settings?.layerMode ?: LayerMode.STACKED
+
+    fun selectLayer(id: String) {
+        if (selectedLayerId != id) {
+            selectedLayerId = id
+            clearSelection()
+        }
+    }
+
+    fun clearSelection() {
+        selectedShapes = emptySet()
+        selectedHole = null
+        selectedAnchors = emptySet()
+        selectedSegment = null
+        previewState = null
+    }
+
+    fun setTool(tool: EditTool) {
+        if (editTool != tool) {
+            previewState = null
+            editTool = tool
+            if (tool == EditTool.INSPECT) {
+                selectedAnchors = emptySet()
+                selectedSegment = null
+            } else if (tool == EditTool.NODE && selectedShapes.isEmpty()) {
+                val layer = selectedLayerId?.let { project?.state?.layer(it) }
+                if (layer != null && layer.rings.count { !it.hole } == 1) {
+                    val root = layer.rings.indexOfFirst { !it.hole }
+                    if (root >= 0) selectedShapes = setOf(root)
+                }
+            }
+        }
+    }
+
+    fun selectShape(rootIndex: Int, additive: Boolean = false) {
+        selectedHole = null
+        selectedAnchors = emptySet()
+        selectedSegment = null
+        selectedShapes = if (additive) {
+            if (rootIndex in selectedShapes) selectedShapes - rootIndex else selectedShapes + rootIndex
+        } else {
+            setOf(rootIndex)
+        }
+    }
+
+    fun selectHole(holeIndex: Int?) {
+        selectedHole = holeIndex
+        if (holeIndex != null) {
+            selectedShapes = emptySet()
+            selectedAnchors = emptySet()
+            selectedSegment = null
+        }
+    }
+
+    fun selectAnchor(ref: AnchorRef, additive: Boolean = false) {
+        selectedSegment = null
+        selectedAnchors = if (additive) {
+            if (ref in selectedAnchors) selectedAnchors - ref else selectedAnchors + ref
+        } else {
+            setOf(ref)
+        }
+    }
+
+    fun visibleRingIndicesForNodeEdit(): Set<Int> {
+        val layer = selectedLayerId?.let { project?.state?.layer(it) } ?: return emptySet()
+        if (selectedShapes.isNotEmpty()) return selectedShapes.flatMap { shapeDescendants(layer.rings, it) }.toSet()
+        val hole = selectedHole
+        if (hole != null && hole in layer.rings.indices) return setOf(hole)
+        return if (layer.rings.size <= 3) layer.rings.indices.toSet() else emptySet()
+    }
+
+    fun updateDragPreview(next: EditState?) { previewState = next }
+    fun cancelDrag() { previewState = null }
+
+    fun commitPreviewEdit(layerId: String, nextState: EditState) {
+        val size = projectSize() ?: return
+        val mode = projectLayerMode()
+        val updatedLayer = nextState.layer(layerId)
+        previewState = null
+        if (updatedLayer == null) return
+        val report = if (linkSharedBoundaries && mode == LayerMode.SEPARATED) {
+            GeometryValidator.validateState(nextState, size, mode, checkBackingContainment = false)
+        } else {
+            GeometryValidator.validateLayer(updatedLayer, size)
+        }
+        if (!report.isValid) {
+            say(report.errors.first().message)
+            return
+        }
+        val cmd = if (linkSharedBoundaries && mode == LayerMode.SEPARATED) {
+            LayerEdit.Replace(nextState)
+        } else {
+            LayerEdit.ReplaceRings(layerId, updatedLayer.rings)
+        }
+        edit(cmd)
+    }
+
+    private fun applyCommand(result: GeometryCommandResult, onApplied: (() -> Unit)? = null): Boolean {
+        previewState = null
+        return when (result) {
+            is GeometryCommandResult.Ready -> {
+                val res = session?.apply(result.edit) ?: return false
+                when (res) {
+                    EditResult.Applied -> {
+                        commit()
+                        onApplied?.invoke()
+                        if (result.warnings.isNotEmpty()) say(result.warnings.first().message)
+                        true
+                    }
+                    EditResult.Unchanged -> false
+                    is EditResult.Rejected -> { say(res.reason); false }
+                }
+            }
+            is GeometryCommandResult.Rejected -> { say(result.reason); false }
+        }
+    }
+
+    fun moveSelectedShapesBy(dx: Double, dy: Double) {
+        val p = project ?: return
+        val id = selectedLayerId ?: return
+        val size = projectSize() ?: return
+        applyCommand(GeometryCommands.translateShapes(p.state, id, selectedShapes, dx, dy, size, projectLayerMode()))
+    }
+
+    fun resizeSelectedShapes(sx: Double, sy: Double) {
+        val p = project ?: return
+        val id = selectedLayerId ?: return
+        val size = projectSize() ?: return
+        applyCommand(GeometryCommands.resizeShapes(p.state, id, selectedShapes, sx, sy, size, projectLayerMode()))
+    }
+
+    fun deleteSelectedShapes() {
+        val p = project ?: return
+        val id = selectedLayerId ?: return
+        val size = projectSize() ?: return
+        if (applyCommand(GeometryCommands.deleteShapes(p.state, id, selectedShapes, size, projectLayerMode()))) {
+            clearSelection()
+            say("Deleted selected shape(s). Undo restores them.")
+        }
+    }
+
+    fun moveSelectedShapesToLayer(targetId: String) {
+        val p = project ?: return
+        val id = selectedLayerId ?: return
+        val size = projectSize() ?: return
+        if (applyCommand(GeometryCommands.moveShapesToLayer(p.state, id, targetId, selectedShapes, size, projectLayerMode()))) {
+            clearSelection()
+            selectedLayerId = targetId
+            say("Moved shapes to layer")
+        }
+    }
+
+    fun unionSelectedShapes() {
+        val p = project ?: return
+        val id = selectedLayerId ?: return
+        val size = projectSize() ?: return
+        if (applyCommand(GeometryCommands.unionSelectedShapes(p.state, id, selectedShapes, size, projectLayerMode()))) {
+            clearSelection()
+            say("Unioned shapes")
+        }
+    }
+
+    fun subtractSelectedShapes() {
+        val p = project ?: return
+        val id = selectedLayerId ?: return
+        val size = projectSize() ?: return
+        if (selectedShapes.size < 2) {
+            say("Select at least 2 shapes to subtract")
+            return
+        }
+        val subject = selectedShapes.min()
+        if (applyCommand(GeometryCommands.subtractSelectedShapes(p.state, id, subject, selectedShapes - subject, size, projectLayerMode()))) {
+            clearSelection()
+            say("Subtracted shapes")
+        }
+    }
+
+    fun fillSelectedHole() {
+        val p = project ?: return
+        val id = selectedLayerId ?: return
+        val holeIdx = selectedHole ?: return
+        val size = projectSize() ?: return
+        if (applyCommand(GeometryCommands.fillHole(p.state, id, holeIdx, size, projectLayerMode()))) {
+            selectedHole = null
+            say("Filled hole")
+        }
+    }
+
+    fun cleanupFragments() {
+        val p = project ?: return
+        val id = selectedLayerId ?: return
+        val size = projectSize() ?: return
+        val count = p.state.layer(id)?.let { BooleanOps.findSmallFragments(it.rings, fragmentThresholdPx2).size } ?: 0
+        if (applyCommand(GeometryCommands.removeSmallFragments(p.state, id, fragmentThresholdPx2, size, projectLayerMode()))) {
+            clearSelection()
+            previewFragments = false
+            say("Removed $count fragment${if (count == 1) "" else "s"}. Undo restores them.")
+        }
+    }
+
+    fun regenerateBacking() {
+        val p = project ?: return
+        val size = projectSize() ?: return
+        if (applyCommand(GeometryCommands.regenerateBacking(p.state, size))) {
+            say("Regenerated base silhouette")
+        }
+    }
+
+    fun insertAnchorOnSelectedSegment(t: Double = 0.5) {
+        val p = project ?: return
+        val id = selectedLayerId ?: return
+        val (ri, si) = selectedSegment ?: return
+        val size = projectSize() ?: return
+        if (applyCommand(GeometryCommands.insertAnchor(p.state, id, ri, si, t, size, projectLayerMode()))) {
+            selectedAnchors = setOf(AnchorRef(ri, si + 1))
+            selectedSegment = null
+            say("Inserted anchor")
+        }
+    }
+
+    fun deleteSelectedAnchors() {
+        val p = project ?: return
+        val id = selectedLayerId ?: return
+        val size = projectSize() ?: return
+        val anchor = selectedAnchors.firstOrNull() ?: return
+        if (applyCommand(GeometryCommands.deleteAnchor(p.state, id, anchor, size, projectLayerMode()))) {
+            selectedAnchors = emptySet()
+            say("Deleted anchor")
+        }
+    }
+
+    fun convertSelectedSegment(toCurve: Boolean) {
+        val p = project ?: return
+        val id = selectedLayerId ?: return
+        val (ri, si) = selectedSegment ?: return
+        val size = projectSize() ?: return
+        applyCommand(GeometryCommands.convertSegment(p.state, id, ri, si, toCurve, size, projectLayerMode()))
+    }
+
+    fun convertSelectedAnchorMode(mode: AnchorMode) {
+        val p = project ?: return
+        val id = selectedLayerId ?: return
+        val anchor = selectedAnchors.firstOrNull() ?: return
+        val size = projectSize() ?: return
+        applyCommand(GeometryCommands.convertAnchorMode(p.state, id, anchor, mode, size, projectLayerMode()))
+    }
+
+    private fun refreshBackingWarnings(p: Project) {
+        backingWarnings = if (p.original.settings.layerMode == LayerMode.STACKED && p.state.backing != null) {
+            GeometryValidator.checkOverlaysWithinBacking(p.state, RasterSize(p.source.width, p.source.height))
+        } else emptyList()
+    }
+
+    // ---- Android .imgsvg Package Import & Export ----
+
+    private var pendingPackageExportId: String? = null
+
+    fun suggestedPackageFileName(id: String): String {
+        val name = library?.projects?.firstOrNull { it.id == id }?.name ?: project?.name ?: "project"
+        return "${ProjectExport.fileStem(name)}.${ProjectPackage.EXTENSION}"
+    }
+
+    fun requestPackageExport(id: String, onReady: (String) -> Unit) {
+        pendingPackageExportId = id
+        onReady(suggestedPackageFileName(id))
+    }
+
+    fun onPackageExportDestination(uri: Uri?) {
+        val id = pendingPackageExportId
+        pendingPackageExportId = null
+        if (id == null || uri == null) {
+            if (id != null) say("Package export canceled")
+            return
+        }
+        viewModelScope.launch {
+            if (project?.id == id) flushSave()
+            try {
+                withContext(Dispatchers.IO) {
+                    val resolver = getApplication<Application>().contentResolver
+                    resolver.openOutputStream(uri)?.buffered()?.use { ProjectPackage.write(store, id, it) }
+                        ?: throw IllegalStateException("Could not open destination for writing")
+                }
+                say("Saved .imgsvg package")
+            } catch (e: Exception) {
+                say("Package export failed: ${e.message ?: "unknown error"}")
+            }
+        }
+    }
+
+    fun onPackagePicked(uri: Uri?) {
+        if (uri == null) return
+        viewModelScope.launch {
+            try {
+                val imported = withContext(Dispatchers.IO) {
+                    val resolver = getApplication<Application>().contentResolver
+                    resolver.openInputStream(uri)?.buffered()?.use { ProjectPackage.read(store, it) }
+                        ?: throw ProjectFormatException("Could not read selected package")
+                }
+                say(if (imported.newId) "Imported “${imported.project.name}” as a copy" else "Imported “${imported.project.name}”")
+                refreshLibrary()
+                openProject(imported.project.id)
+            } catch (e: ProjectFormatException) {
+                say("Invalid package: ${e.message}")
+            } catch (e: Exception) {
+                say("Could not import package: ${e.message ?: "unknown error"}")
+            }
+        }
     }
 
     private fun syncHistory() {

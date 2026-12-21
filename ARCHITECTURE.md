@@ -18,6 +18,7 @@ Android and Windows share the engine, workflow rules and project storage. Each a
 |---|---|
 | `core` | Raster and settings, palette segmentation, grid tracing, shared-boundary curve fitting, base silhouette, `Snapshot`, SVG and DXF writers, `EncodedImage` integrity checks, `PathGeometry`. |
 | `core.project` | `Project`, `EditState`, `LayerEdit` and `EditHistory`, `ProjectCodec` (versioned JSON), `ProjectStore` (atomic folder store), `ProjectExport` and `ExportPlan`. |
+| `core.edit` | Platform-independent interactive vector editing: `RingEditing` (shape grouping, hit testing, transforms, de Casteljau subdivision, anchor/handle editing, hierarchy rebuild), `BooleanOps` (planar union/subtract, backing regeneration, hole filling, fragment cleanup), `GeometryValidator` (integrity checks and backing-containment warnings), and `GeometryCommands`. |
 | `core.workflow` | Logic a front end would otherwise duplicate: `ConversionOptions` and `BackgroundChoice` (the settings people choose, mapped to engine `Settings`), `ConversionProgress` and `ConversionMessages`, `ImageImport` (limits, format sniffing, integrity, readable errors), and `ProjectSession` (open project, undo/redo, save tracking). |
 
 Everything in `core` is synchronous and has no threading model of its own. Front ends call it from background threads or coroutines, and can cancel a conversion by throwing from its `ProgressListener`.
@@ -67,4 +68,4 @@ Skiko exposes the Skia codec stack already shipped for rendering, including WebP
 
 `core.project.ProjectPackage` writes a project folder or wraps the same data in a reproducible ZIP with the `.imgsvg` extension. Its versioned manifest lists file sizes and SHA-256 digests. Imports restrict entry names, bound decompression and verify contents before passing them to `ProjectStore`. A conflicting project ID creates a copy. Checksums detect corruption but cannot authenticate the sender.
 
-Desktop opens packages and project folders. Android uses folders in private storage. Interoperability tests transfer those files using a debug build and adb.
+Desktop opens packages and project folders. Android uses folders in private storage and supports `.imgsvg` package import and export via the system document picker (`OpenDocument` / `CreateDocument`). Interoperability tests also transfer those files using a debug build and adb.

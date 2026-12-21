@@ -167,7 +167,8 @@ val SHORTCUTS = listOf(
         "L" to "Lock or unlock the selected layer",
         "F2" to "Rename the selected layer",
         "C" to "Change the selected layer's color",
-        "Delete" to "Delete the selected layer (undo restores it)"
+        "Delete" to "Delete selected anchor, shape, or layer (undo restores it)",
+        "Esc" to "Cancel active drag, clear selection, or cancel conversion"
     ),
     "View" to listOf(
         "1 – 5" to "Vector, Original, Compare, Layer, Outlines",
@@ -227,13 +228,20 @@ fun appVersion(): String = System.getProperty("jpackage.app-version") ?: "develo
 fun handleKey(state: AppState, event: KeyEvent): Boolean {
     if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || state.dialog != null) return false
     if (event.key == Key.F1) { state.dialog = UiDialog.Shortcuts; return true }
-    if (event.key == Key.Escape && state.converting) { state.cancelConversion(); return true }
+    if (event.key == Key.Escape) {
+        if (state.previewState != null) { state.cancelDrag(); return true }
+        if (state.selectedAnchors.isNotEmpty() || state.selectedShapes.isNotEmpty() || state.selectedHole != null || state.selectedSegment != null) {
+            state.clearSelection()
+            return true
+        }
+        if (state.converting) { state.cancelConversion(); return true }
+    }
     if (state.screen != Screen.WORKSPACE || state.project == null || state.staged != null) return false
     val id = state.selectedLayerId
     when (event.key) {
         Key.DirectionUp -> if (event.isAltPressed) state.moveLayer(1) else state.selectAdjacent(1)
         Key.DirectionDown -> if (event.isAltPressed) state.moveLayer(-1) else state.selectAdjacent(-1)
-        Key.Delete -> state.deleteLayer()
+        Key.Delete -> state.deleteContextual()
         Key.H -> state.toggleVisible()
         Key.L -> state.toggleLocked()
         Key.B -> state.outlineBase = !state.outlineBase

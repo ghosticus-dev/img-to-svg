@@ -8,7 +8,7 @@ Get `Img-to-SVG-Windows-x64.zip` from the person sharing the build or [build it 
 
 Drop a PNG, JPEG or WebP into the window and press **Ctrl+Enter**. Press **3** to compare the source and vector, **5** to inspect outlines and **1** to return to the assembled artwork. Scroll to zoom, drag to pan and double-click to fit. Press **F1** for shortcuts.
 
-Windows stores data under `%LOCALAPPDATA%\Img-to-SVG`. Use the File menu to save an editable `.imgsvg` package or project folder. Import a package or a folder's `project.json` with **Ctrl+Shift+O**. Android uses the same project files internally and has no package picker.
+Windows stores data under `%LOCALAPPDATA%\Img-to-SVG`. Use the File menu to save an editable `.imgsvg` package or project folder. Import a package or a folder's `project.json` with **Ctrl+Shift+O**. Android uses the same project files internally and supports `.imgsvg` package import and export through the system file picker.
 
 We're looking for testers who work with layered artwork. When reporting a tracing problem, include the preset, layer mode, export format and a small example you can share.
 
@@ -30,7 +30,8 @@ We're looking for testers who work with layered artwork. When reporting a tracin
 - **Review.**
   - Canvas: pan, pinch and double-tap zoom, and fit to view.
   - Views: Vector, Original, Compare (with a divider slider), Layer (one layer alone) and Outlines. A checkerboard shows transparency. Curves are rendered as real cubic Béziers.
-  - Layer panel: show/hide, lock, rename, recolor, move up/down and delete, with undo/redo and "Reset to original". The base is labeled, pinned to the bottom and can be shown alone. "Convert again" makes a new project and leaves your edits intact.
+  - Layer panel: show/hide, lock, rename, recolor, move up/down and delete, with undo/redo and "Reset to original". The base is labeled, locked by default for new projects, pinned to the bottom, can be shown alone, and can be regenerated explicitly once unlocked. "Convert again" makes a new project and leaves your edits intact.
+  - Interactive editing: dedicated **Inspect**, **Shape**, and **Node** modes on both Windows and Android. Select shapes (on canvas or from the layer's shape list), move, resize, delete, move between layers, fill holes, clean up small fragments with a preview, and union/subtract shapes. In Node mode, select/move/insert/delete anchors, edit cubic Bézier handles, convert segments between curves and straight lines, toggle smooth/corner anchors, and optionally link shared boundaries in Separated mode. All edits are validated before commit and undo/redo operates in single steps.
 - **Export.**
   - Formats: SVG or DXF.
   - Scope: all visible layers combined, one file per visible layer (into a folder you pick), the selected layer, or the base only.
@@ -76,7 +77,7 @@ Bare `Settings()` keeps the legacy Separated behavior for existing callers. Each
 
 See [SETUP.md](SETUP.md) for the pinned Windows toolchain. `.\scripts\build.ps1` runs these:
 
-- 70 core tests covering the engine, presets, stacked layers, project format, storage recovery, edits, exports, image-file integrity, the shared workflow and the platform boundary.
+- 82 core tests covering the engine, presets, stacked layers, geometry editing, Bézier subdivision, boolean operations, validation, backing protection, project format, storage recovery, edits, exports, image-file integrity, the shared workflow and the platform boundary.
 - Desktop decoder, workflow and Compose UI tests, plus portable ZIP generation.
 - Android lint.
 - A debug APK build.

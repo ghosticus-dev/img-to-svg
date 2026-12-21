@@ -19,11 +19,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -32,6 +35,9 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -41,10 +47,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import dev.ghosticus.vectorlayers.core.LayerMode
+import dev.ghosticus.vectorlayers.core.edit.AnchorMode
+import dev.ghosticus.vectorlayers.core.edit.BooleanOps
+import dev.ghosticus.vectorlayers.core.edit.isCubic
+import dev.ghosticus.vectorlayers.core.edit.toSegments
 import dev.ghosticus.vectorlayers.core.project.Project
 import dev.ghosticus.vectorlayers.core.workflow.BackgroundChoice
 import dev.ghosticus.vectorlayers.core.workflow.ConversionProgress
 import dev.ghosticus.vectorlayers.desktop.AppState
+import dev.ghosticus.vectorlayers.desktop.EditTool
 import dev.ghosticus.vectorlayers.desktop.SaveStatus
 import dev.ghosticus.vectorlayers.desktop.StagedImage
 import dev.ghosticus.vectorlayers.desktop.UiDialog
@@ -79,6 +91,15 @@ fun Workspace(state: AppState) {
                     ProjectPanel(state, project, Modifier.width(SidePanel).fillMaxHeight().background(panel))
                     VerticalDivider()
                     Column(Modifier.weight(1f).fillMaxHeight()) {
+                        ToolModeStrip(state, project)
+                        HorizontalDivider()
+                        if (state.editTool != EditTool.INSPECT) {
+                            EditorToolbar(state, project)
+                            HorizontalDivider()
+                        }
+                        if (state.backingWarnings.isNotEmpty()) {
+                            BackingWarningBanner(state, project)
+                        }
                         Box(Modifier.weight(1f).fillMaxWidth()) { ProjectCanvas(state, project) }
                         if (state.viewMode == ViewMode.COMPARE) CompareSlider(state)
                     }
@@ -106,7 +127,7 @@ private fun TopBar(state: AppState, project: Project?, image: StagedImage?) {
         verticalAlignment = Alignment.CenterVertically) {
         ToolButton(Icons.Home, "Back to projects", "Ctrl+W") { state.goToLibrary() }
         Spacer(Modifier.width(8.dp))
-        Column(Modifier.widthIn(max = 320.dp)) {
+        Column(Modifier.widthIn(max = 260.dp)) {
             val title = project?.name ?: image?.let { state.options.name.ifBlank { it.source.suggestedName } } ?: "New project"
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = if (project != null) Modifier.clickable { state.dialog = UiDialog.RenameProject } else Modifier)
@@ -118,20 +139,20 @@ private fun TopBar(state: AppState, project: Project?, image: StagedImage?) {
             }, style = MaterialTheme.typography.labelSmall,
                 color = if (state.saveStatus == SaveStatus.FAILED && image == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Spacer(Modifier.width(16.dp))
+        Spacer(Modifier.width(8.dp))
         if (project != null && image == null) {
             ToolButton(Icons.Undo, "Undo", "Ctrl+Z", enabled = state.canUndo) { state.undo() }
             ToolButton(Icons.Redo, "Redo", "Ctrl+Y", enabled = state.canRedo) { state.redo() }
-            VerticalDivider(Modifier.height(28.dp).padding(horizontal = 8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            VerticalDivider(Modifier.height(24.dp).padding(horizontal = 6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 ViewMode.entries.forEachIndexed { i, mode ->
                     Tip("${mode.help}  (${i + 1})") {
                         FilterChip(selected = state.viewMode == mode, onClick = { state.viewMode = mode },
-                            label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) })
+                            label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) })
                     }
                 }
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(4.dp))
             if (project.state.backing != null)
                 ToolButton(Icons.Base, if (state.outlineBase) "Hide base silhouette outline" else "Outline the base silhouette", "B",
                     selected = state.outlineBase) { state.outlineBase = !state.outlineBase }
@@ -139,15 +160,15 @@ private fun TopBar(state: AppState, project: Project?, image: StagedImage?) {
         Spacer(Modifier.weight(1f))
         if (project != null || image != null) {
             ToolButton(Icons.ZoomOut, "Zoom out", "Ctrl+−") { state.canvas.zoomBy(1 / 1.25f) }
-            Text("${state.canvas.percent}%", style = Mono, modifier = Modifier.width(52.dp).semantics { contentDescription = "Zoom" })
+            Text("${state.canvas.percent}%", style = Mono, modifier = Modifier.width(46.dp).semantics { contentDescription = "Zoom" })
             ToolButton(Icons.ZoomIn, "Zoom in", "Ctrl+=") { state.canvas.zoomBy(1.25f) }
             ToolButton(Icons.Fit, "Fit to view", "Ctrl+0", selected = state.canvas.fitted) { state.canvas.fit() }
             ToolButton(Icons.Actual, "Actual pixels (100%)", "Ctrl+1") { state.canvas.actualSize() }
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(4.dp))
         ToolButton(Icons.Keyboard, "Keyboard shortcuts", "F1") { state.dialog = UiDialog.Shortcuts }
         if (project != null && image == null) {
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(4.dp))
             Button(onClick = { state.export() }, enabled = !state.exporting) { IconLabel(Icons.Export, "Export…") }
         }
     }
@@ -187,10 +208,149 @@ private fun SourceCanvas(state: AppState, image: StagedImage) {
 @Composable
 private fun ProjectCanvas(state: AppState, project: Project) {
     val colors = DrawingColors(MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
-    ZoomCanvas(state.canvas, project.source.width, project.source.height, "${state.viewMode.label} view of ${project.name}",
-        MaterialTheme.colorScheme.surfaceContainer, Modifier.fillMaxSize()) { scale ->
-        drawProject(project, state.sourceImage, state.paths, state.viewMode, state.selectedLayerId, state.compareFraction,
-            state.outlineBase, scale, colors)
+    InteractiveProjectCanvas(state, project, colors, MaterialTheme.colorScheme.surfaceContainer, Modifier.fillMaxSize())
+}
+
+@Composable
+private fun ToolModeStrip(state: AppState, project: Project) {
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text("Tool", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        EditTool.entries.forEach { tool ->
+            FilterChip(
+                selected = state.editTool == tool,
+                onClick = { state.setTool(tool) },
+                label = { Text(tool.label, style = MaterialTheme.typography.labelMedium) }
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        if (project.state.backing?.locked == true) {
+            Text("Base locked (unlock in Layers panel to edit)", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun BackingWarningBanner(state: AppState, project: Project) {
+    val backing = project.state.backing
+    Row(
+        Modifier.fillMaxWidth().background(Color(0xFFFFF3E0)).padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Warning, null, Modifier.size(16.dp), tint = Color(0xFFE65100))
+        Spacer(Modifier.width(8.dp))
+        Text(state.backingWarnings.first().message, style = MaterialTheme.typography.bodySmall, color = Color(0xFF4E342E), modifier = Modifier.weight(1f))
+        if (backing != null && !backing.locked) {
+            TextButton(onClick = { state.regenerateBacking() }) { Text("Regenerate Base") }
+        }
+    }
+}
+
+@Composable
+private fun EditorToolbar(state: AppState, project: Project) {
+    val layer = state.selectedLayerId?.let { project.state.layer(it) }
+    var moveMenu by remember { mutableStateOf(false) }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            when (state.editTool) {
+                EditTool.SHAPE -> {
+                    val locked = layer?.locked == true
+                    val shapeCount = state.selectedShapes.size
+                    val label = when {
+                        layer == null -> "Select a layer"
+                        locked -> "“${layer.name}” is locked"
+                        state.selectedHole != null -> "Hole #${state.selectedHole!! + 1}"
+                        shapeCount > 0 -> "$shapeCount shape${if (shapeCount == 1) "" else "s"}"
+                        else -> "Click shape to select"
+                    }
+                    Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (!locked && layer != null) {
+                        if (shapeCount > 0) {
+                            OutlinedButton(onClick = { state.moveSelectedShapesBy(-1.0, 0.0) }) { Text("←") }
+                            OutlinedButton(onClick = { state.moveSelectedShapesBy(1.0, 0.0) }) { Text("→") }
+                            OutlinedButton(onClick = { state.moveSelectedShapesBy(0.0, -1.0) }) { Text("↑") }
+                            OutlinedButton(onClick = { state.moveSelectedShapesBy(0.0, 1.0) }) { Text("↓") }
+                            OutlinedButton(onClick = { state.resizeSelectedShapes(0.9, 0.9) }) { Text("90%") }
+                            OutlinedButton(onClick = { state.resizeSelectedShapes(1.1, 1.1) }) { Text("110%") }
+                            Box {
+                                OutlinedButton(onClick = { moveMenu = true }) { Text("Move to…") }
+                                DropdownMenu(expanded = moveMenu, onDismissRequest = { moveMenu = false }) {
+                                    project.state.layers.filter { it.id != layer.id && !it.locked }.forEach { target ->
+                                        DropdownMenuItem(text = { Text(target.name) }, onClick = {
+                                            moveMenu = false
+                                            state.moveSelectedShapesToLayer(target.id)
+                                        })
+                                    }
+                                }
+                            }
+                            if (shapeCount >= 2) {
+                                OutlinedButton(onClick = { state.unionSelectedShapes() }) { Text("Union") }
+                                OutlinedButton(onClick = { state.subtractSelectedShapes() }) { Text("Subtract") }
+                            }
+                            OutlinedButton(onClick = { state.deleteSelectedShapes() }) { Text("Delete") }
+                        }
+                        if (state.selectedHole != null) {
+                            Button(onClick = { state.fillSelectedHole() }) { Text("Fill Hole") }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        val fragCount = BooleanOps.findSmallFragments(layer.rings, state.fragmentThresholdPx2).size
+                        FilterChip(
+                            selected = state.previewFragments,
+                            onClick = { state.previewFragments = !state.previewFragments },
+                            label = { Text("Fragments ($fragCount)", style = MaterialTheme.typography.labelSmall) }
+                        )
+                        if (fragCount > 0) {
+                            TextButton(onClick = { state.cleanupFragments() }) { Text("Clean up") }
+                        }
+                    }
+                }
+                EditTool.NODE -> {
+                    val locked = layer?.locked == true
+                    val anchorCount = state.selectedAnchors.size
+                    val seg = state.selectedSegment
+                    Text(
+                        when {
+                            layer == null -> "Select a layer"
+                            locked -> "“${layer.name}” is locked"
+                            anchorCount > 0 -> "$anchorCount anchor${if (anchorCount == 1) "" else "s"}"
+                            seg != null -> "Segment selected"
+                            else -> "Select anchor or double-click edge"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!locked && layer != null) {
+                        if (seg != null) {
+                            val isCubic = layer.rings.getOrNull(seg.first)?.toSegments()?.getOrNull(seg.second)?.isCubic == true
+                            OutlinedButton(onClick = { state.insertAnchorOnSelectedSegment(0.5) }) { Text("Insert Node") }
+                            OutlinedButton(onClick = { state.convertSelectedSegment(!isCubic) }) { Text(if (isCubic) "To Line" else "To Curve") }
+                        }
+                        if (anchorCount > 0) {
+                            OutlinedButton(onClick = { state.convertSelectedAnchorMode(AnchorMode.SMOOTH) }) { Text("Smooth") }
+                            OutlinedButton(onClick = { state.convertSelectedAnchorMode(AnchorMode.CORNER) }) { Text("Corner") }
+                            OutlinedButton(onClick = { state.deleteSelectedAnchors() }) { Text("Delete Node") }
+                        }
+                        if (state.projectLayerMode() == LayerMode.SEPARATED) {
+                            Spacer(Modifier.weight(1f))
+                            FilterChip(
+                                selected = state.linkSharedBoundaries,
+                                onClick = { state.linkSharedBoundaries = !state.linkSharedBoundaries },
+                                label = { Text("Link boundaries", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                }
+                EditTool.INSPECT -> Unit
+            }
+        }
     }
 }
 

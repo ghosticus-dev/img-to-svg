@@ -30,6 +30,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -51,12 +52,17 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.ghosticus.vectorlayers.core.LayerMode
+import dev.ghosticus.vectorlayers.core.edit.AnchorMode
+import dev.ghosticus.vectorlayers.core.edit.BooleanOps
+import dev.ghosticus.vectorlayers.core.edit.isCubic
+import dev.ghosticus.vectorlayers.core.edit.toSegments
 import dev.ghosticus.vectorlayers.core.project.EditableLayer
 import dev.ghosticus.vectorlayers.core.project.LayerEdit
 import dev.ghosticus.vectorlayers.core.project.Project
 
 @Composable
-fun ReviewScreen(vm: AppViewModel, snackbar: SnackbarHostState) {
+fun ReviewScreen(vm: AppViewModel, snackbar: SnackbarHostState, onExportPackage: (String) -> Unit = {}) {
     val project = vm.project ?: return
     var menu by remember { mutableStateOf(false) }
     var renaming by rememberSaveable { mutableStateOf(false) }
@@ -84,6 +90,13 @@ fun ReviewScreen(vm: AppViewModel, snackbar: SnackbarHostState) {
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text("Rename project") }, leadingIcon = { Icon(AppIcons.Edit, null) },
                                 onClick = { menu = false; renaming = true })
+                            DropdownMenuItem(text = { Text("Export .imgsvg package") }, leadingIcon = { Icon(AppIcons.Export, null) },
+                                onClick = { menu = false; onExportPackage(project.id) })
+                            if (project.state.backing != null) {
+                                DropdownMenuItem(text = { Text("Regenerate base silhouette") }, leadingIcon = { Icon(AppIcons.Refresh, null) },
+                                    enabled = project.state.backing?.locked == false,
+                                    onClick = { menu = false; vm.regenerateBacking() })
+                            }
                             DropdownMenuItem(text = { Text("Reset to original") }, leadingIcon = { Icon(AppIcons.Reset, null) },
                                 onClick = { menu = false; confirmReset = true })
                             DropdownMenuItem(text = { Text("Convert again…") }, leadingIcon = { Icon(AppIcons.Refresh, null) },
@@ -126,14 +139,109 @@ fun ReviewScreen(vm: AppViewModel, snackbar: SnackbarHostState) {
 private fun CanvasArea(vm: AppViewModel, project: Project, modifier: Modifier) {
     Column(modifier) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            EditTool.entries.forEach { tool ->
+                FilterChip(selected = vm.editTool == tool, onClick = { vm.setTool(tool) }, label = { Text(tool.label) })
+            }
+            Spacer(Modifier.width(4.dp))
             ViewMode.entries.forEach { mode ->
                 FilterChip(selected = vm.viewMode == mode, onClick = { vm.viewMode = mode }, label = { Text(mode.label) },
                     enabled = mode != ViewMode.ORIGINAL && mode != ViewMode.COMPARE || vm.sourceBitmap != null)
             }
         }
+        if (vm.editTool != EditTool.INSPECT) {
+            MobileEditorBar(vm, project)
+        }
+        if (vm.backingWarnings.isNotEmpty()) {
+            Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(vm.backingWarnings.first().message, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    if (project.state.backing?.locked == false) {
+                        androidx.compose.material3.TextButton(onClick = { vm.regenerateBacking() }) { Text("Regenerate") }
+                    }
+                }
+            }
+        }
         VectorCanvas(project, vm.sourceBitmap, vm.paths, vm.viewMode, vm.selectedLayerId, vm.compareFraction,
-            { vm.compareFraction = it }, Modifier.weight(1f).fillMaxWidth())
+            { vm.compareFraction = it }, Modifier.weight(1f).fillMaxWidth(), vm = vm)
+    }
+}
+
+@Composable
+private fun MobileEditorBar(vm: AppViewModel, project: Project) {
+    val layer = vm.selectedLayerId?.let { project.state.layer(it) }
+    val locked = layer?.locked == true
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        when (vm.editTool) {
+            EditTool.SHAPE -> {
+                if (locked) {
+                    Text("Layer is locked", style = MaterialTheme.typography.labelMedium)
+                } else if (layer != null) {
+                    if (vm.selectedShapes.isNotEmpty()) {
+                        OutlinedButton(onClick = { vm.moveSelectedShapesBy(-2.0, 0.0) }) { Text("←") }
+                        OutlinedButton(onClick = { vm.moveSelectedShapesBy(2.0, 0.0) }) { Text("→") }
+                        OutlinedButton(onClick = { vm.moveSelectedShapesBy(0.0, -2.0) }) { Text("↑") }
+                        OutlinedButton(onClick = { vm.moveSelectedShapesBy(0.0, 2.0) }) { Text("↓") }
+                        OutlinedButton(onClick = { vm.resizeSelectedShapes(0.9, 0.9) }) { Text("−10%") }
+                        OutlinedButton(onClick = { vm.resizeSelectedShapes(1.1, 1.1) }) { Text("+10%") }
+                        if (vm.selectedShapes.size >= 2) {
+                            OutlinedButton(onClick = { vm.unionSelectedShapes() }) { Text("Union") }
+                            OutlinedButton(onClick = { vm.subtractSelectedShapes() }) { Text("Subtract") }
+                        }
+                        OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete") }
+                    }
+                    if (vm.selectedHole != null) {
+                        Button(onClick = { vm.fillSelectedHole() }) { Text("Fill Hole") }
+                    }
+                    val frags = BooleanOps.findSmallFragments(layer.rings, vm.fragmentThresholdPx2).size
+                    FilterChip(
+                        selected = vm.previewFragments,
+                        onClick = { vm.previewFragments = !vm.previewFragments },
+                        label = { Text("Fragments ($frags)") }
+                    )
+                    if (frags > 0) OutlinedButton(onClick = { vm.cleanupFragments() }) { Text("Clean up") }
+                }
+            }
+            EditTool.NODE -> {
+                if (locked) {
+                    Text("Layer is locked", style = MaterialTheme.typography.labelMedium)
+                } else if (layer != null) {
+                    val seg = vm.selectedSegment
+                    if (seg != null) {
+                        val isCubic = layer.rings.getOrNull(seg.first)?.toSegments()?.getOrNull(seg.second)?.isCubic == true
+                        OutlinedButton(onClick = { vm.insertAnchorOnSelectedSegment(0.5) }) { Text("Insert Node") }
+                        OutlinedButton(onClick = { vm.convertSelectedSegment(!isCubic) }) { Text(if (isCubic) "To Line" else "To Curve") }
+                    }
+                    if (vm.selectedAnchors.isNotEmpty()) {
+                        OutlinedButton(onClick = { vm.convertSelectedAnchorMode(AnchorMode.SMOOTH) }) { Text("Smooth") }
+                        OutlinedButton(onClick = { vm.convertSelectedAnchorMode(AnchorMode.CORNER) }) { Text("Corner") }
+                        OutlinedButton(onClick = { vm.deleteSelectedAnchors() }) { Text("Delete Node") }
+                    }
+                    if (vm.projectLayerMode() == LayerMode.SEPARATED) {
+                        FilterChip(
+                            selected = vm.linkSharedBoundaries,
+                            onClick = { vm.linkSharedBoundaries = !vm.linkSharedBoundaries },
+                            label = { Text("Link edges") }
+                        )
+                    }
+                }
+            }
+            EditTool.INSPECT -> Unit
+        }
+    }
+    if (confirmDelete) ConfirmDialog(
+        "Delete selected shape?",
+        "You can restore it with Undo.",
+        "Delete",
+        onDismiss = { confirmDelete = false }
+    ) {
+        vm.deleteSelectedShapes()
+        confirmDelete = false
     }
 }
 
@@ -192,7 +300,7 @@ private fun LayerRow(vm: AppViewModel, project: Project, layer: EditableLayer, i
             .padding(horizontal = 8.dp, vertical = 2.dp)
             .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
                 RoundedCornerShape(12.dp))
-            .clickable { vm.selectedLayerId = layer.id }
+            .clickable { vm.selectLayer(layer.id) }
             .semantics { this.selected = selected; contentDescription = "Layer ${layer.name}" }
             .padding(start = 8.dp),
         verticalAlignment = Alignment.CenterVertically

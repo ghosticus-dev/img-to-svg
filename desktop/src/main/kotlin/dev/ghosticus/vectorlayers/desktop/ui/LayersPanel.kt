@@ -41,9 +41,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.ghosticus.vectorlayers.core.edit.shapesOf
 import dev.ghosticus.vectorlayers.core.project.EditableLayer
 import dev.ghosticus.vectorlayers.core.project.Project
 import dev.ghosticus.vectorlayers.desktop.AppState
+import dev.ghosticus.vectorlayers.desktop.EditTool
 import dev.ghosticus.vectorlayers.desktop.UiDialog
 import dev.ghosticus.vectorlayers.desktop.ViewMode
 
@@ -74,12 +76,42 @@ fun LayersPanel(state: AppState, project: Project, modifier: Modifier = Modifier
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState) {
             items(colors, key = { it.id }) { layer -> LayerRow(state, project, layer) }
         }
+        val selected = state.selectedLayerId?.let { project.state.layer(it) }
+        if (state.editTool != EditTool.INSPECT && selected != null && selected.rings.isNotEmpty()) {
+            val shapeList = shapesOf(selected.rings)
+            HorizontalDivider()
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                Text("Shapes in “${selected.name}” (${shapeList.size})", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary)
+                Spacer(Modifier.height(4.dp))
+                LazyColumn(Modifier.fillMaxWidth().height(minOf(132, shapeList.size * 28).dp)) {
+                    items(shapeList, key = { it.rootIndex }) { shape ->
+                        val isSelected = shape.rootIndex in state.selectedShapes
+                        Row(
+                            Modifier.fillMaxWidth().height(26.dp)
+                                .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f) else Color.Transparent, RoundedCornerShape(4.dp))
+                                .combinedClickable(onClick = { state.selectShape(shape.rootIndex, additive = false) })
+                                .padding(horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Shape ${shape.rootIndex + 1}", style = MaterialTheme.typography.bodySmall,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
+                            Text("${shape.area.toInt()} px²" + (if (shape.holeCount > 0) " · ${shape.holeCount}h" else ""),
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
         if (base != null) {
             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
                 HorizontalDivider()
                 Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("BACKING", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.weight(1f))
+                    TextButton(onClick = { state.regenerateBacking() }, enabled = !base.locked) {
+                        Text("Regenerate", style = MaterialTheme.typography.labelMedium)
+                    }
                     TextButton(onClick = { state.showBaseAlone() }) { Text("Show alone", style = MaterialTheme.typography.labelMedium) }
                 }
                 LayerRow(state, project, base)
@@ -116,8 +148,8 @@ private fun LayerRow(state: AppState, project: Project, layer: EditableLayer) {
         Row(
             Modifier.fillMaxWidth().height(52.dp)
                 .background(if (selected) scheme.primaryContainer.copy(alpha = 0.7f) else Color.Transparent)
-                .combinedClickable(onClick = { state.selectedLayerId = layer.id },
-                    onDoubleClick = { state.selectedLayerId = layer.id; state.dialog = UiDialog.RenameLayer(layer.id) })
+                .combinedClickable(onClick = { state.selectLayer(layer.id) },
+                    onDoubleClick = { state.selectLayer(layer.id); state.dialog = UiDialog.RenameLayer(layer.id) })
                 .padding(start = 6.dp, end = 6.dp)
                 .semantics { contentDescription = "Layer ${layer.name}" + if (selected) ", selected" else "" },
             verticalAlignment = Alignment.CenterVertically

@@ -155,7 +155,7 @@ object Dxf : VectorWriter {
         require(!deduplicate || layers.none { it.isBacking }) {
             "Single-pass toolpaths merge shared cuts and cannot separate a stacked backing layer"
         }
-        val paths = snapshot.cadPaths(options.flatnessPx)
+        val paths = snapshot.cadPaths(options.flatnessPx, allowPerLayerFallback = !deduplicate)
         val seen = hashSetOf<Pair<Vec,Vec>>()
         for (layer in layers) for (ring in layer.rings) {
             val points = paths.getValue(ring)
