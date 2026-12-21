@@ -111,4 +111,4 @@ Future work includes node and handle editing, path merge/split, freehand tools, 
 
 ## License
 
-Img-to-SVG is licensed under the [Apache License 2.0](LICENSE). Bundled third-party components retain their respective licenses; see the distribution''s third-party notices and runtime legal files.
+Img-to-SVG is licensed under the [Apache License 2.0](LICENSE). Bundled third-party components retain their respective licenses; see the distribution's third-party notices and runtime legal files.

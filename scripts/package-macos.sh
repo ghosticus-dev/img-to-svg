@@ -42,14 +42,27 @@ test -s "$out/THIRD-PARTY-NOTICES.txt"
 test -s "$out/README.txt"
 plutil -lint "$contents/Info.plist"
 codesign --verify --deep --strict --verbose=2 "$out/$app"
-jar=( "$contents"/app/skiko-awt-runtime-macos-*.jar )
-# Skiko ships both architectures in one JAR. Extract only the library the JVM loads.
-skia="libskiko-macos-$(echo "$arch" | tr '[:upper:]' '[:lower:]').dylib"
-unzip -p "${jar[0]}" "$skia" > "$work/skiko.dylib"
-for binary in "$launcher" "$home/lib/server/libjvm.dylib" "$work/skiko.dylib"; do
+for binary in "$launcher" "$home/lib/server/libjvm.dylib"; do
   file "$binary"
   lipo "$binary" -verify_arch "$cpu"
 done
+
+# Compose may unpack native resources during packaging. Check loose libraries
+# and the remaining JAR entries individually, never a concatenated byte stream.
+mkdir "$work/natives"
+for jar in "$contents"/app/skiko-awt-runtime-macos-*.jar; do
+  unzip -Z1 "$jar"
+  unzip -o -q "$jar" '*.dylib' -d "$work/natives" || test "$?" = 11
+done
+found=false
+while IFS= read -r -d '' library; do
+  file "$library"
+  if lipo "$library" -verify_arch "$cpu"; then found=true; fi
+done < <(find "$contents" "$work/natives" -iname '*skiko*.dylib' -print0)
+if ! "$found"; then
+  echo "Missing Skiko library for $cpu" >&2
+  exit 1
+fi
 env -u JAVA_HOME PATH=/usr/bin:/bin "$launcher" --self-check "$work/check" || {
   cat "$work/check/self-check.txt"
   exit 1

@@ -1,8 +1,8 @@
 Img-to-SVG desktop - third-party notices
 ========================================================================
 
-Img-to-SVG is copyright 2026 ghosticus-dev. It is under private development;
-a distribution license will be chosen before any public release.
+Img-to-SVG is copyright 2026 ghosticus-dev. It is licensed under the
+Apache License, Version 2.0, reproduced in the license texts below.
 
 This portable package redistributes the following third-party software.
 Each component remains under its own license, reproduced or referenced
