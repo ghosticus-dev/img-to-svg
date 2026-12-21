@@ -40,7 +40,7 @@ object AndroidRasterDecoder : RasterDecoder {
     }
 
     /** Encoded dimensions without decoding pixels, or null if unreadable. */
-    fun bounds(bytes: ByteArray): RasterSize? {
+    override fun bounds(bytes: ByteArray): RasterSize? {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         return if (options.outWidth > 0 && options.outHeight > 0) RasterSize(options.outWidth, options.outHeight) else null

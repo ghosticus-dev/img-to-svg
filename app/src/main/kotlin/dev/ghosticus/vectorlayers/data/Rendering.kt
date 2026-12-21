@@ -5,34 +5,24 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import androidx.core.graphics.createBitmap
+import dev.ghosticus.vectorlayers.core.PathGeometry
+import dev.ghosticus.vectorlayers.core.PathSink
 import dev.ghosticus.vectorlayers.core.Ring
 import dev.ghosticus.vectorlayers.core.project.Project
 import java.io.ByteArrayOutputStream
 import java.util.IdentityHashMap
 
-/**
- * Converts project geometry into platform paths. Fitted rings use their cubic
- * Bézier segments; Reference rings use their grid polygons. This is the same
- * geometry the SVG writer emits.
- */
+/** Android adapter for [PathGeometry]: the same geometry the SVG writer emits, as an even-odd android Path. */
 object Geometry {
     fun path(rings: List<Ring>): Path = Path().apply {
         fillType = Path.FillType.EVEN_ODD
-        for (ring in rings) {
-            if (ring.segments.isEmpty()) {
-                ring.nodes.forEachIndexed { i, p -> if (i == 0) moveTo(p.x.toFloat(), p.y.toFloat()) else lineTo(p.x.toFloat(), p.y.toFloat()) }
-            } else {
-                val start = ring.segments.first().a
-                moveTo(start.x.toFloat(), start.y.toFloat())
-                for (s in ring.segments) {
-                    val c1 = s.c1
-                    val c2 = s.c2
-                    if (c1 == null || c2 == null) lineTo(s.b.x.toFloat(), s.b.y.toFloat())
-                    else cubicTo(c1.x.toFloat(), c1.y.toFloat(), c2.x.toFloat(), c2.y.toFloat(), s.b.x.toFloat(), s.b.y.toFloat())
-                }
-            }
-            close()
-        }
+        PathGeometry.emit(rings, object : PathSink {
+            override fun moveTo(x: Double, y: Double) = this@apply.moveTo(x.toFloat(), y.toFloat())
+            override fun lineTo(x: Double, y: Double) = this@apply.lineTo(x.toFloat(), y.toFloat())
+            override fun cubicTo(x1: Double, y1: Double, x2: Double, y2: Double, x: Double, y: Double) =
+                this@apply.cubicTo(x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), x.toFloat(), y.toFloat())
+            override fun close() = this@apply.close()
+        })
     }
 }
 

@@ -14,7 +14,16 @@ data class SourceImage(
     val byteSize: Long,
     val sha256: String,
     val hasTransparency: Boolean
-)
+) {
+    companion object {
+        /**
+         * The original file's name for display only: any directory part is removed, so no
+         * device-specific path is ever stored and projects move freely between platforms.
+         */
+        fun cleanDisplayName(name: String): String =
+            name.substringAfterLast('/').substringAfterLast('\\').filterNot { it.isISOControl() }.trim().take(255).ifEmpty { "image" }
+    }
+}
 
 /**
  * One layer of the current, editable state. Geometry is held per layer so

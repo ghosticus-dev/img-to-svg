@@ -61,6 +61,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import dev.ghosticus.vectorlayers.core.workflow.BackgroundChoice
+import dev.ghosticus.vectorlayers.core.workflow.ConversionOptions
+import dev.ghosticus.vectorlayers.core.workflow.ConversionProgress
 import dev.ghosticus.vectorlayers.core.LayerMode
 import dev.ghosticus.vectorlayers.core.Preset
 import dev.ghosticus.vectorlayers.core.Settings

@@ -256,7 +256,7 @@ internal object ProjectCodec {
         ensure(byteSize in 1..MAX_SOURCE_BYTES) { "Invalid source size" }
         try { Metadata(RasterSize(width, height), mime) } catch (e: IllegalArgumentException) { fail("Invalid image size") }
         ensure(displayName.length <= 255 && displayName.none { it.isISOControl() }) { "Invalid source name" }
-        return SourceImage(fileName, displayName, mime, width, height, byteSize, sha256, hasTransparency)
+        return SourceImage(fileName, SourceImage.cleanDisplayName(displayName), mime, width, height, byteSize, sha256, hasTransparency)
     }
 
     private fun SettingsDoc.toSettings(): Settings = try {

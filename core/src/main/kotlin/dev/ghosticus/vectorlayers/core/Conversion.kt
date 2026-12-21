@@ -24,7 +24,17 @@ class Raster(val metadata: Metadata, pixels: IntArray) {
     val hasTransparency: Boolean get() = data.any { it ushr 24 < 255 }
 }
 
-fun interface RasterDecoder { fun decode(bytes: ByteArray): Raster }
+/**
+ * Platform adapter that turns encoded PNG, JPEG or WebP bytes into sRGB ARGB pixels.
+ * Android uses BitmapFactory; a desktop front end can use its own codec. Implementations
+ * throw IllegalArgumentException for unsupported, damaged or oversized input.
+ */
+fun interface RasterDecoder {
+    fun decode(bytes: ByteArray): Raster
+
+    /** Encoded dimensions without decoding pixels, used to explain size errors; null if unknown. */
+    fun bounds(bytes: ByteArray): RasterSize? = null
+}
 
 /**
  * How the background is separated from the artwork.

@@ -50,9 +50,9 @@ Android Studio is optional; install a compatible release from the official Andro
 
 ## Build verification
 
-The build script runs 58 JVM tests and Android lint, then assembles the debug APK.
+The build script runs 66 JVM tests and Android lint, then assembles the debug APK.
 
-- **Tests:** 3 size checks, 15 engine, 8 preset quality, 11 stacked-layer, 14 project/storage/edit/export, and 7 image-file integrity.
+- **Tests:** 3 size checks, 15 engine, 8 preset quality, 11 stacked-layer, 14 project/storage/edit/export, 7 image-file integrity, 7 shared-workflow and 1 platform-boundary.
 - **Lint:** 0 errors. The remaining warnings are dependency-version advisories.
 - **APK:** the app builds against API 36. The decoder uses BitmapFactory with an sRGB target and scaling disabled, and rejects truncated PNG, JPEG and WebP files before decoding.
 
@@ -134,6 +134,8 @@ The script checks SVG paths, sampled ring validity, DXF layer colors, closure, i
 Fitted presets start from unsimplified boundaries. Clean, Balanced and Detailed use fitting thresholds of 1.12, 0.92 and 0.73 source pixels. DXF uses a separate `flatnessPx` setting from 0.001 to 1.0 with a default of 0.1. Physical scaling follows flattening. The adaptive cleanup evaluates local support and contrast even for very small islands. Use `Preset.REFERENCE` for the original pixel-center guarantee.
 
 ## Engine guide
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the split between the shared `core` module and platform adapters.
 
 - `core` owns Raster, Settings, Segmenter, Tracer, the base silhouette, Snapshot, the SVG/DXF writers and the `project` package. The `project` package holds the project model, the edits with undo history, the JSON codec, the atomic file store and project export. `app` owns decoding, import, rendering, the Compose screens and the Storage Access Framework export. `Converter.convert` is synchronous; the app runs it on a background dispatcher. It reports progress through a `ProgressListener`, and throwing from that listener cancels the conversion.
 - `Settings.layerMode` selects STACKED, SEPARATED or OUTLINE; it defaults to SEPARATED so existing callers are unchanged. In Stacked mode the base is the first layer (`LayerKind.BACKING`, id `backing`). Its color comes from `backingRgb` or, by default, from the most common color along the artwork's outer edge.

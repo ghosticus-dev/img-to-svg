@@ -105,3 +105,24 @@ object ProjectExport {
         }
     }
 }
+
+/**
+ * Files rendered and validated in memory, waiting for the platform to pick a destination:
+ * a save dialog for one file, a folder (named [folderName]) for several.
+ */
+data class ExportPlan(val files: List<ExportFile>, val folderName: String?) {
+    val single get() = files.size == 1
+
+    companion object {
+        /** Renders [project]'s saved export preferences. Throws [ExportException] with a readable message. */
+        fun of(project: Project, selectedLayerId: String?): ExportPlan {
+            val prefs = project.export
+            val request = ExportRequest(prefs.format, prefs.scope, prefs.unit, prefs.width, prefs.flatnessPx,
+                prefs.singlePass, selectedLayerId)
+            val files = ProjectExport.render(project, request)
+            val folder = if (prefs.scope == ExportScope.EACH_VISIBLE_LAYER || files.size > 1)
+                "${ProjectExport.fileStem(project.name)}-${prefs.format.extension}-layers" else null
+            return ExportPlan(files, folder)
+        }
+    }
+}

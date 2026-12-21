@@ -95,9 +95,11 @@ class ProjectStore(val root: Path, private val clock: () -> Long = System::curre
     /** Saves a new project: source bytes, immutable original, and the initial editable state. */
     @Synchronized
     fun create(
-        name: String, source: SourceImage, sourceBytes: ByteArray, conversion: Snapshot,
+        name: String, importedSource: SourceImage, sourceBytes: ByteArray, conversion: Snapshot,
         export: ExportPrefs = ExportPrefs()
     ): Project {
+        // Only a bare display name is stored; a desktop file path must never reach the project file.
+        val source = importedSource.copy(displayName = SourceImage.cleanDisplayName(importedSource.displayName))
         require(sourceBytes.size.toLong() == source.byteSize && sha256(sourceBytes) == source.sha256) {
             "Source bytes do not match their metadata"
         }

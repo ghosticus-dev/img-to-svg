@@ -17,27 +17,22 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import dev.ghosticus.vectorlayers.ImgToSvgApplication
-import dev.ghosticus.vectorlayers.core.Background
 import dev.ghosticus.vectorlayers.core.Converter
-import dev.ghosticus.vectorlayers.core.LayerMode
-import dev.ghosticus.vectorlayers.core.Preset
-import dev.ghosticus.vectorlayers.core.Settings
-import dev.ghosticus.vectorlayers.core.Stage
-import dev.ghosticus.vectorlayers.core.project.EditHistory
 import dev.ghosticus.vectorlayers.core.project.EditResult
-import dev.ghosticus.vectorlayers.core.project.ExportFile
+import dev.ghosticus.vectorlayers.core.project.ExportPlan
 import dev.ghosticus.vectorlayers.core.project.ExportPrefs
-import dev.ghosticus.vectorlayers.core.project.ExportRequest
-import dev.ghosticus.vectorlayers.core.project.ExportScope
 import dev.ghosticus.vectorlayers.core.project.LayerEdit
 import dev.ghosticus.vectorlayers.core.project.Project
-import dev.ghosticus.vectorlayers.core.project.ProjectExport
 import dev.ghosticus.vectorlayers.core.project.ProjectListing
 import dev.ghosticus.vectorlayers.core.project.ProjectStore
-import dev.ghosticus.vectorlayers.core.project.SourceImage
+import dev.ghosticus.vectorlayers.core.workflow.BackgroundChoice
+import dev.ghosticus.vectorlayers.core.workflow.ConversionMessages
+import dev.ghosticus.vectorlayers.core.workflow.ConversionOptions
+import dev.ghosticus.vectorlayers.core.workflow.ConversionProgress
+import dev.ghosticus.vectorlayers.core.workflow.ImportException
+import dev.ghosticus.vectorlayers.core.workflow.ProjectSession
 import dev.ghosticus.vectorlayers.data.ExportWriter
 import dev.ghosticus.vectorlayers.data.ImageImporter
-import dev.ghosticus.vectorlayers.data.ImportException
 import dev.ghosticus.vectorlayers.data.ImportedImage
 import dev.ghosticus.vectorlayers.data.PathCache
 import dev.ghosticus.vectorlayers.data.Thumbnails
@@ -54,7 +49,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Locale
-import kotlin.math.abs
 
 enum class Screen { LIBRARY, SETUP, REVIEW, EXPORT }
 
@@ -63,80 +57,6 @@ enum class ViewMode(val label: String) {
 }
 
 enum class SaveStatus { SAVED, PENDING, FAILED }
-
-enum class BackgroundChoice(val label: String, val description: String, val engine: Background) {
-    AUTO("Automatic", "Removes the color surrounding the artwork, plus any transparency.", Background.AUTO),
-    TRANSPARENT("Transparent", "Removes only transparent pixels. Every opaque color is kept.", Background.PRESERVE),
-    MANUAL("Pick color", "Removes the color you choose. Tap the image to sample it.", Background.MANUAL),
-    PRESERVE("Keep all", "Keeps the whole canvas. Transparent areas are filled with the chosen color.", Background.CANVAS)
-}
-
-/** User-facing conversion choices. Defaults suit most flat illustrations. */
-data class ConversionOptions(
-    val name: String = "",
-    val preset: Preset = Preset.BALANCED,
-    val layerMode: LayerMode = LayerMode.STACKED,
-    val background: BackgroundChoice = BackgroundChoice.AUTO,
-    val manualRgb: Int = 0xffffff,
-    val backgroundTolerance: Double = 10.0,
-    val colorTolerance: Double = 5.6,
-    val maxColors: Int = 24,
-    val minPixels: Int = 2,
-    val curveTolerance: Double = Preset.BALANCED.fitError,
-    val diagonalShortcuts: Boolean = true,
-    val alphaThreshold: Int = 128,
-    val autoBacking: Boolean = true,
-    val backingRgb: Int = 0x1c1b19
-) {
-    fun withPreset(preset: Preset): ConversionOptions {
-        val defaults = preset.settings()
-        return copy(preset = preset, colorTolerance = defaults.colorTolerance, maxColors = defaults.maxColors,
-            minPixels = defaults.minPixels, curveTolerance = if (preset == Preset.REFERENCE) curveTolerance else preset.fitError)
-    }
-
-    fun restoreAdvanced() = ConversionOptions(name = name, preset = preset, layerMode = layerMode, background = background,
-        manualRgb = manualRgb, autoBacking = autoBacking, backingRgb = backingRgb).withPreset(preset)
-
-    fun toSettings(): Settings = preset.settings().copy(
-        background = background.engine,
-        manualRgb = manualRgb,
-        backgroundTolerance = backgroundTolerance,
-        alphaThreshold = alphaThreshold,
-        maxColors = maxColors,
-        colorTolerance = colorTolerance,
-        minPixels = minPixels,
-        simplify = if (preset == Preset.REFERENCE && !diagonalShortcuts) 0.0 else 0.45,
-        layerMode = layerMode,
-        backingRgb = if (autoBacking) null else backingRgb,
-        fitError = if (preset == Preset.REFERENCE || abs(curveTolerance - preset.fitError) < 1e-9) null else curveTolerance
-    )
-
-    companion object {
-        fun from(settings: Settings, name: String) = ConversionOptions(
-            name = name,
-            preset = settings.preset,
-            layerMode = settings.layerMode,
-            background = BackgroundChoice.entries.first { it.engine == settings.background },
-            manualRgb = settings.manualRgb,
-            backgroundTolerance = settings.backgroundTolerance,
-            colorTolerance = settings.colorTolerance,
-            maxColors = settings.maxColors,
-            minPixels = settings.minPixels,
-            curveTolerance = settings.fitError ?: settings.preset.fitError.takeIf { it > 0 } ?: Preset.BALANCED.fitError,
-            diagonalShortcuts = settings.simplify > 0,
-            alphaThreshold = settings.alphaThreshold,
-            autoBacking = settings.backingRgb == null,
-            backingRgb = settings.backingRgb ?: 0x1c1b19
-        )
-    }
-}
-
-data class ConversionProgress(val stage: String, val fraction: Float, val cancelling: Boolean = false)
-
-/** Files rendered and validated in memory, waiting for a destination. */
-data class ExportPlan(val files: List<ExportFile>, val folderName: String?) {
-    val single get() = files.size == 1
-}
 
 class AppViewModel(app: Application, private val saved: SavedStateHandle) : AndroidViewModel(app) {
     private val application = app as ImgToSvgApplication
@@ -221,7 +141,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
             try {
                 val imported = withContext(Dispatchers.IO) { ImageImporter.read(getApplication<Application>().contentResolver, uri) }
                 image = imported
-                options = ConversionOptions(name = imported.displayName.substringBeforeLast('.').take(Project.MAX_NAME).ifBlank { "Untitled" })
+                options = ConversionOptions(name = imported.source.suggestedName)
             } catch (e: ImportException) {
                 importError = e.message
             } catch (e: Exception) {
@@ -235,7 +155,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     fun pickBackground(x: Int, y: Int) {
         val img = image ?: return
         if (x !in 0 until img.width || y !in 0 until img.height) return
-        options = options.copy(background = BackgroundChoice.MANUAL, manualRgb = img.pixel(x, y) and 0xffffff)
+        options = options.copy(background = BackgroundChoice.MANUAL, manualRgb = img.source.pixel(x, y) and 0xffffff)
     }
 
     fun convert() {
@@ -254,14 +174,13 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
             try {
                 val created = withContext(Dispatchers.Default) {
                     val job = coroutineContext.job
-                    val result = Converter().convert(img.raster, settings) { stage, fraction ->
+                    val result = Converter().convert(img.source.raster, settings) { stage, fraction ->
                         job.ensureActive()
-                        progress.value = ConversionProgress(stageLabel(stage), stageFraction(stage, fraction))
+                        progress.value = ConversionProgress.of(stage, fraction)
                     }
                     ensureActive()
                     progress.value = ConversionProgress("Saving project", 0.95f)
-                    val source = SourceImage(ProjectStore.sourceFileName(img.mime), img.displayName, img.mime,
-                        img.width, img.height, img.bytes.size.toLong(), img.sha256, img.hasTransparency)
+                    val source = img.source.toSourceImage()
                     // Saving is atomic; once started it completes even if the screen goes away.
                     val project = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
                         store.create(name, source, img.bytes, result.original,
@@ -290,10 +209,10 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
                 say("Conversion canceled")
             } catch (e: OutOfMemoryError) {
                 progress.value = null
-                conversionError = "Not enough memory for this image with these settings. Try Clean, fewer colors or a smaller image."
+                conversionError = ConversionMessages.OUT_OF_MEMORY
             } catch (e: Exception) {
                 progress.value = null
-                conversionError = friendlyConversionError(e)
+                conversionError = ConversionMessages.describe(e)
                 Log.w(TAG, "conversion failed", e)
             } finally {
                 sampler.finish()
@@ -315,19 +234,13 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
             flushSave()
             try {
                 val imported = withContext(Dispatchers.IO) {
-                    val bytes = store.readSource(current.id)
-                    val raster = dev.ghosticus.vectorlayers.AndroidRasterDecoder.decode(bytes)
-                    val size = raster.metadata.size
-                    val pixels = IntArray(size.pixelCount.toInt()) { raster[it] }
-                    ImportedImage(bytes, raster, current.source.displayName, raster.metadata.mime,
-                        android.graphics.Bitmap.createBitmap(pixels, size.width, size.height, android.graphics.Bitmap.Config.ARGB_8888),
-                        raster.hasTransparency)
+                    ImageImporter.fromBytes(store.readSource(current.id), current.source.displayName)
                 }
                 regenerating = current
                 image = imported
                 importError = null
                 conversionError = null
-                options = ConversionOptions.from(current.original.settings, regeneratedName(current.name))
+                options = ConversionOptions.from(current.original.settings, ConversionMessages.regeneratedName(current.name, Project.MAX_NAME))
                 screen = Screen.SETUP
             } catch (e: Exception) {
                 say("The stored image could not be read: ${e.message}")
@@ -335,15 +248,11 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         }
     }
 
-    private fun regeneratedName(name: String): String {
-        val suffix = " (new settings)"
-        return name.take(Project.MAX_NAME - suffix.length).trimEnd() + suffix
-    }
-
     // ---- Review ----
     var project by mutableStateOf<Project?>(null)
         private set
-    private var history: EditHistory? = null
+    /** The open project's editing session; [project] mirrors its state for Compose. */
+    @Volatile private var session: ProjectSession? = null
     var canUndo by mutableStateOf(false)
         private set
     var canRedo by mutableStateOf(false)
@@ -360,7 +269,6 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
 
     private val saveLock = Mutex()
     private var pendingSave: Job? = null
-    @Volatile private var dirty = false
 
     init {
         // Restore an open project after the process was reclaimed.
@@ -394,7 +302,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     private fun show(p: Project, bitmap: ImageBitmap?, recovered: Boolean) {
         paths.clear()
         project = p
-        history = EditHistory(p.state)
+        session = ProjectSession(p)
         syncHistory()
         sourceBitmap = bitmap
         selectedLayerId = p.state.layers.lastOrNull { it.visible }?.id ?: p.state.layers.lastOrNull()?.id
@@ -409,50 +317,48 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     }
 
     fun edit(edit: LayerEdit) {
-        val h = history ?: return
-        when (val result = h.apply(edit)) {
+        val s = session ?: return
+        when (val result = s.apply(edit)) {
             EditResult.Applied -> commit()
             EditResult.Unchanged -> Unit
             is EditResult.Rejected -> say(result.reason)
         }
     }
 
-    fun undo() { if (history?.undo() == true) commit() }
-    fun redo() { if (history?.redo() == true) commit() }
+    fun undo() { if (session?.undo() == true) commit() }
+    fun redo() { if (session?.redo() == true) commit() }
 
     fun resetToOriginal() {
-        val p = project ?: return
-        edit(LayerEdit.Replace(p.resetState()))
+        val s = session ?: return
+        if (s.resetToOriginal() == EditResult.Applied) commit()
         say("Reset to the original conversion. Undo restores your edits.")
     }
 
     fun renameOpenProject(name: String) {
-        val p = project ?: return
-        val clean = try { Project.cleanName(name) } catch (e: IllegalArgumentException) {
+        val s = session ?: return
+        try { s.rename(name) } catch (e: IllegalArgumentException) {
             say(e.message ?: "Invalid name")
             return
         }
-        project = p.copy(name = clean)
-        scheduleSave()
+        commit()
     }
 
     private fun commit() {
-        val h = history ?: return
-        val p = project ?: return
-        project = p.copy(state = h.current)
+        val s = session ?: return
+        val state = s.project.state
+        project = s.project
         syncHistory()
-        if (selectedLayerId != null && h.current.layer(selectedLayerId!!) == null)
-            selectedLayerId = h.current.layers.lastOrNull()?.id
-        scheduleSave()
+        if (selectedLayerId != null && state.layer(selectedLayerId!!) == null)
+            selectedLayerId = state.layers.lastOrNull()?.id
+        if (s.isDirty) scheduleSave()
     }
 
     private fun syncHistory() {
-        canUndo = history?.canUndo == true
-        canRedo = history?.canRedo == true
+        canUndo = session?.canUndo == true
+        canRedo = session?.canRedo == true
     }
 
     private fun scheduleSave() {
-        dirty = true
         saveStatus = SaveStatus.PENDING
         pendingSave?.cancel()
         pendingSave = application.ioScope.launch {
@@ -464,20 +370,19 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     /** Writes the latest state if it changed. Runs on the application scope so it survives screen changes. */
     suspend fun flushSave(): Unit = withContext(Dispatchers.IO) {
         saveLock.withLock {
-            if (!dirty) return@withLock
-            val current = withContext(Dispatchers.Main) { project } ?: return@withLock
-            dirty = false
+            val s = session ?: return@withLock
+            val ticket = s.saveTicket() ?: return@withLock
             try {
-                val stored = store.save(current)
+                val stored = store.save(ticket.project)
+                s.saved(ticket, stored)
                 withContext(Dispatchers.Main) {
-                    project?.let { now ->
-                        if (now.id == stored.id) project = now.copy(modifiedAt = stored.modifiedAt, revision = stored.revision)
+                    if (session === s) {
+                        project = s.project
+                        saveStatus = if (s.isDirty) SaveStatus.PENDING else SaveStatus.SAVED
                     }
-                    if (!dirty) saveStatus = SaveStatus.SAVED
                 }
                 writeThumbnail(stored)
             } catch (e: Exception) {
-                dirty = true
                 Log.w(TAG, "save failed", e)
                 withContext(Dispatchers.Main) {
                     saveStatus = SaveStatus.FAILED
@@ -489,7 +394,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
 
     /** Called when the app goes to the background. */
     fun flushInBackground() {
-        if (dirty) application.ioScope.launch { flushSave() }
+        if (session?.isDirty == true) application.ioScope.launch { flushSave() }
     }
 
     private suspend fun writeThumbnail(p: Project) {
@@ -502,7 +407,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         viewModelScope.launch {
             flushSave()
             project = null
-            history = null
+            session = null
             sourceBitmap = null
             paths.clear()
             saved.remove<String>(OPEN_PROJECT)
@@ -524,10 +429,8 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     }
 
     fun updateExport(prefs: ExportPrefs) {
-        val p = project ?: return
-        if (p.export == prefs) return
-        project = p.copy(export = prefs)
-        scheduleSave()
+        val s = session ?: return
+        if (s.updateExport(prefs)) commit()
     }
 
     /** Renders the files in memory, then hands them to [onReady] to choose a destination. */
@@ -537,13 +440,8 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         exporting = true
         viewModelScope.launch {
             try {
-                val prefs = p.export
-                val request = ExportRequest(prefs.format, prefs.scope, prefs.unit, prefs.width, prefs.flatnessPx,
-                    prefs.singlePass, selectedLayerId)
-                val files = withContext(Dispatchers.Default) { ProjectExport.render(p, request) }
-                val folder = if (prefs.scope == ExportScope.EACH_VISIBLE_LAYER || files.size > 1)
-                    "${ProjectExport.fileStem(p.name)}-${prefs.format.extension}-layers" else null
-                val plan = ExportPlan(files, folder)
+                val selected = selectedLayerId
+                val plan = withContext(Dispatchers.Default) { ExportPlan.of(p, selected) }
                 pendingExport = plan
                 onReady(plan)
             } catch (e: IllegalArgumentException) {
@@ -615,33 +513,8 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     }
 
     override fun onCleared() {
-        if (dirty) application.ioScope.launch { flushSave() }
+        if (session?.isDirty == true) application.ioScope.launch { flushSave() }
         super.onCleared()
-    }
-
-    private fun stageLabel(stage: Stage) = when (stage) {
-        Stage.SEGMENTING -> "Separating colors"
-        Stage.TRACING -> "Tracing outlines"
-        Stage.SILHOUETTE -> "Building base silhouette"
-        Stage.FITTING -> "Fitting curves"
-    }
-
-    private fun stageFraction(stage: Stage, fraction: Double) = when (stage) {
-        Stage.SEGMENTING -> 0.05f
-        Stage.TRACING -> 0.35f + 0.3f * fraction.toFloat()
-        Stage.SILHOUETTE -> 0.68f
-        Stage.FITTING -> 0.75f
-    }
-
-    private fun friendlyConversionError(e: Exception): String {
-        val message = e.message ?: ""
-        return when {
-            "Too many" in message || "Unable to validate" in message ->
-                "This image is too detailed for these settings. Try Clean, fewer colors or a larger minimum feature size."
-            "Empty color mask" in message -> "No artwork was found. Try a different background option."
-            message.isNotBlank() -> "Conversion failed: $message"
-            else -> "Conversion failed."
-        }
     }
 
     /** Samples heap use during a conversion for the on-device performance log. */

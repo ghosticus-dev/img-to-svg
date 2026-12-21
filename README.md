@@ -36,6 +36,9 @@ The conversion engine lives in a plain Kotlin/JVM module (`core`) and has no And
 - Base-silhouette generation.
 - SVG and DXF writers.
 - The versioned JSON project format (kotlinx.serialization), with validation.
+- Shared workflow rules: conversion options, import validation and messages, the editing session and export planning.
+
+The Android app adds the Compose UI and platform adapters (decoding, document access, storage location, rendering, lifecycle) on top of this module. A Windows desktop app is planned on the same engine and project format. [ARCHITECTURE.md](ARCHITECTURE.md) describes the module boundary and adapters.
 
 ```kotlin
 import dev.ghosticus.vectorlayers.core.*
@@ -63,7 +66,7 @@ Bare `Settings()` keeps the legacy Separated behavior for existing callers. Each
 
 See [SETUP.md](SETUP.md) for the pinned Windows toolchain. `.\scripts\build.ps1` runs these:
 
-- 58 JVM tests covering the engine, presets, stacked layers, project format, storage recovery, edits, exports and image-file integrity.
+- 66 JVM tests covering the engine, presets, stacked layers, project format, storage recovery, edits, exports, image-file integrity, the shared workflow and the platform boundary.
 - Android lint.
 - A debug APK build.
 
@@ -82,4 +85,4 @@ Designed for illustrations with clear, flat fills. Gradients, photos and fine sh
 
 ## Roadmap
 
-Planned, not implemented: node and handle editing, path merge/split, freehand tools, multi-image projects. Cloud sync, accounts and ads are not planned. The project is under private development; a distribution license will be chosen before any public release.
+Planned, not implemented: a Windows desktop app, node and handle editing, path merge/split, freehand tools, multi-image projects. Cloud sync, accounts and ads are not planned. The project is under private development; a distribution license will be chosen before any public release.
