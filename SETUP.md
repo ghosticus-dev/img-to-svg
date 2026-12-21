@@ -62,6 +62,12 @@ shasum -a 256 -c Img-to-SVG-macOS-*.zip.sha256
 
 See [launch instructions](README.md#try-the-macos-build) for architecture selection and Gatekeeper. To build locally on a Mac with a native JDK 17 and Xcode command line tools, run `./gradlew :core:test :desktop:test :desktop:portableZip`. The ZIP and checksum appear in `build/dist`. To use a custom library, run `/Applications/Img-to-SVG.app/Contents/MacOS/Img-to-SVG --data-dir "$HOME/My Projects"`.
 
+### Monterey verification
+
+The Intel job checks the extracted app's plists and Mach-O deployment targets with `scripts/check-monterey.py`. The current x64 launcher and Java 17 runtime target macOS 11.0. Intel Skiko targets 10.13. The job fails if a native deployment target exceeds 12.7.6. The packaging script uses Python 3 on the build host only.
+
+Intel launches use 18.75% of available RAM as the JVM maximum heap target (about 768 MiB on a 4 GiB Mac). The packaged check sets `-XX:MaxRAM=4g` for JVM sizing, runs preset and layer-mode combinations on a resized synthetic badge and records sampled heap and process memory. This does not limit the entire process to the heap budget or emulate Monterey, memory pressure or an Intel GPU.
+
 ## Windows desktop
 
 Use the x64 JDK 17 and SDK environment above. Compose Multiplatform 1.9.3 uses Material 3 1.9.0 and Skiko 0.9.22.2. The first package build needs network access for dependencies and packaging tools.

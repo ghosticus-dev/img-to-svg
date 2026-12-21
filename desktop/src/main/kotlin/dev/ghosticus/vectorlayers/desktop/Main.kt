@@ -27,6 +27,7 @@ import dev.ghosticus.vectorlayers.desktop.platform.isMac
 import java.awt.Desktop
 import java.awt.Dimension
 import java.awt.Frame
+import java.awt.GraphicsEnvironment
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.system.exitProcess
@@ -78,7 +79,13 @@ fun main(args: Array<String>) {
             }
             onDispose { desktop.setQuitHandler(null) }
         }
-        val windowState = rememberWindowState(size = DpSize(1440.dp, 900.dp), position = WindowPosition(Alignment.Center))
+        val bounds = remember {
+            if (isMac) GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
+            else null
+        }
+        val width = minOf(1440, bounds?.width ?: 1440)
+        val height = minOf(900, bounds?.height ?: 900)
+        val windowState = rememberWindowState(size = DpSize(width.dp, height.dp), position = WindowPosition(Alignment.Center))
         val title = state.project?.name?.let { "$it — Img-to-SVG" }
             ?: state.staged?.let { "New project — Img-to-SVG" } ?: "Img-to-SVG"
         Window(
@@ -89,7 +96,10 @@ fun main(args: Array<String>) {
             onPreviewKeyEvent = { handlePrimaryKey(state, it) },
             onKeyEvent = { handleKey(state, it) }
         ) {
-            remember { frame = window; window.minimumSize = Dimension(1100, 680) }
+            remember {
+                frame = window
+                window.minimumSize = Dimension(minOf(1100, width), minOf(680, height))
+            }
             LaunchedEffect(Unit) {
                 state.refreshLibrary()
                 files.firstOrNull()?.let { Path.of(it) }?.takeIf { Files.exists(it) }?.let { state.handleDrop(listOf(it)) }

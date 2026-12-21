@@ -40,6 +40,10 @@ compose.desktop {
     application {
         mainClass = "dev.ghosticus.vectorlayers.desktop.MainKt"
         jvmArgs += listOf("-Dfile.encoding=UTF-8", "-Xss4m")
+        // About 768 MiB of heap on a 4 GiB Intel Mac, leaving room for native graphics and macOS.
+        if (macHost && System.getProperty("os.arch") == "x86_64") {
+            jvmArgs += listOf("-XX:MaxRAMPercentage=18.75")
+        }
         nativeDistributions {
             // Only the application image (createDistributable) is used; no installer is produced.
             targetFormats(if (macHost) TargetFormat.Dmg else TargetFormat.Msi)

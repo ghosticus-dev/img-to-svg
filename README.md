@@ -14,6 +14,16 @@ Download `Img-to-SVG-Windows-x64.zip` from the [official v0.3.0 release](https:/
 
 The app is ad-hoc signed and has no Apple notarization. Gatekeeper may block the first launch. Only if you trust the source and have verified the download, follow [Apple’s guidance](https://support.apple.com/en-us/102445) for **System Settings → Privacy & Security → Open Anyway**. Stop if macOS reports damage or malware.
 
+### Intel Macs with 4 GB of memory
+
+For Monterey 12.7.6 use the x64 ZIP. The Intel build checks native deployment targets against Monterey on a newer macOS runner. Interactive use on Monterey and Intel HD Graphics 6000 remains unverified. Start with the Clean preset and an image around 1024 pixels on its longest side. Close unused applications before converting detailed images.
+
+If the canvas appears blank or flickers, quit the app and try software rendering for one launch in Terminal.
+
+```sh
+SKIKO_RENDER_API=SOFTWARE_COMPAT /Applications/Img-to-SVG.app/Contents/MacOS/Img-to-SVG
+```
+
 ## Desktop quick start
 
 Use **Command** in place of **Ctrl** on macOS and **Command+Shift+Z** to redo. Drop a PNG, JPEG or WebP into the window and press **Ctrl+Enter**. Press **3** to compare the source and vector, **5** to inspect outlines and **1** to return to the assembled artwork. Scroll to zoom, drag to pan and double-click to fit. Press **F1** for shortcuts.
