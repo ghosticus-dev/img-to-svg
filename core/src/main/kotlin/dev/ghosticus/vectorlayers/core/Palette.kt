@@ -64,11 +64,41 @@ private inline fun neighbors(i: Int, width: Int, n: Int, visit: (Int) -> Unit) {
     if (i + width < n) visit(i + width)
 }
 
+internal data class RasterProfile(val small: Boolean, val noisy: Boolean, val compressed: Boolean)
+
+// Sample horizontal differences in otherwise quiet neighborhoods. Compare
+// eight-pixel seams with the interior to detect re-encoded JPEGs in PNGs.
+internal fun profile(image: Raster): RasterProfile {
+    val (w,h) = image.metadata.size
+    var quiet = 0
+    var varied = 0
+    var seams = 0
+    var blocks = 0
+    for (y in 0 until h step maxOf(1,h/128)) for (x in 1 until w) {
+        val i = y*w+x
+        if (image[i] ushr 24 != 255 || image[i-1] ushr 24 != 255) continue
+        val d = rgbDistance(image[i] and 0xffffff,image[i-1] and 0xffffff)
+        if (d > 1200) continue
+        quiet++
+        if (d >= 9) varied++
+        if (x%8 == 0) {
+            blocks++
+            if (d >= 9) seams++
+        }
+    }
+    val noisy = varied > 12 && varied*12 > quiet
+    val compressed = image.metadata.mime.equals("image/jpeg",true) ||
+        (seams > 8 && seams.toLong()*quiet > 2L*blocks*varied)
+    return RasterProfile(maxOf(w,h) <= 256,noisy,compressed)
+}
+
 object Palette : Segmenter {
     override fun separate(image: Raster, settings: Settings): Separation {
         val size = image.metadata.size
         val w = size.width
         val n = size.pixelCount.toInt()
+        val quality = if (settings.preset == Preset.REFERENCE) null else profile(image)
+        val degraded = quality != null && (quality.noisy || quality.compressed)
         val labels = IntArray(n) { i ->
             if (image[i] ushr 24 < settings.alphaThreshold) -1 else image[i] and 0xffffff
         }
@@ -127,7 +157,13 @@ object Palette : Segmenter {
                 last = other
                 total++
             }
-            if (same == total || (same >= 2 && n <= 4096) || (uniform && same == 0) || (same >= 2 && total < 4)) {
+            val thin = quality != null && !degraded && same == 2 &&
+                i >= w && i+w < n && i%w > 0 && i%w < w-1 &&
+                ((labels[i-1] == rgb && labels[i+1] == rgb && labels[i-w] == labels[i+w]) ||
+                    (labels[i-w] == rgb && labels[i+w] == rgb && labels[i-1] == labels[i+1]))
+            if (same == total || (quality == null && same >= 2 && n <= 4096) ||
+                (uniform && same == 0) || (same >= 2 && total < 4) || thin) {
+                if (quality != null && uniform && last < 0) bin.isolatedAccent = true
                 if (uniform && last >= 0 && rgbDistance(rgb,last) > 30000)
                     bin.isolatedAccent = true
                 bin.flat++
@@ -139,7 +175,12 @@ object Palette : Segmenter {
         val distance = settings.colorTolerance * settings.colorTolerance
         for (bin in ranked) {
             if (colors.size == settings.maxColors) break
-            if (bin.flat < minOf(6,n/5000) && colors.isNotEmpty() && settings.colorTolerance > 0) {
+            val required = when {
+                quality == null -> minOf(6,n/5000)
+                degraded && quality.small -> if (settings.preset == Preset.DETAILED) 2 else 4
+                else -> maxOf(1,minOf(6,n/5000))
+            }
+            if (bin.flat < required && colors.isNotEmpty() && settings.colorTolerance > 0) {
                 if (settings.preset == Preset.REFERENCE) break
                 if (!bin.isolatedAccent) continue
             }
@@ -181,6 +222,25 @@ object Palette : Segmenter {
                 choice = darkest
                 best = darkCost
             }
+            if (quality != null && background != null && settings.background == Background.AUTO &&
+                best == Int.MAX_VALUE && nearMix(rgb,background.rgb,colors[darkest].rgb)) {
+                // A resampled hairline can have no fully covered sample.
+                val strength = rgbDistance(rgb,background.rgb)
+                fun signal(j: Int) = rgbDistance(image[j] and 0xffffff,background.rgb)
+                var strongest = 0
+                neighbors(i,w,n) { j -> strongest = maxOf(strongest,signal(j)) }
+                // A faint stroke can straddle two rows. Keep comparable samples
+                // on its crest, excluding the shoulders of much darker pixels.
+                fun crest(step: Int): Boolean {
+                    val a = signal(i-step)
+                    val b = signal(i+step)
+                    return minOf(a,b)*2 < strength && maxOf(a,b) <= strength*1.35
+                }
+                val ridge = strength*4 >= strongest && strength*6 >= darkCost &&
+                    ((x > 0 && x+1 < w && crest(1)) || (y > 0 && y+1 < size.height && crest(w)))
+                labels[i] = if (strength >= darkCost || strength > strongest || ridge) darkest else -2
+                continue
+            }
             if (background != null && settings.background == Background.AUTO && best < Int.MAX_VALUE) {
                 neighbors(i,w,n) { j ->
                     if (labels[j] == -1 && image[j] ushr 24 >= settings.alphaThreshold &&
@@ -192,7 +252,7 @@ object Palette : Segmenter {
         }
         for (i in labels.indices) if (labels[i] == -2) labels[i] = -1
         if (settings.preset != Preset.REFERENCE) {
-            refine(labels, w, queue, colors.map { it.rgb }, settings, image)
+            refine(labels, w, queue, colors.map { it.rgb }, settings, image, requireNotNull(quality), background?.rgb)
         } else if (settings.minPixels > 1) {
             // Remove dithering between similar inks without blurring contrasting boundaries.
             val votes = IntArray(colors.size)

@@ -10,6 +10,8 @@ Choose ARM64 for Apple Silicon or x64 for Intel in the [desktop release](https:/
 
 PNG, JPEG and WebP inputs can be up to 4,194,304 pixels and 16,384 pixels per side. Android also limits encoded input to 32 MiB. Start with Balanced. Choose Clean for simpler contours, Detailed to retain small features or Reference for grid-based tracing. Try **Keep all** when automatic background removal takes out part of a full-bleed image.
 
+For a noisy scan or a small resampled logo, raise **Minimum Feature Size** gradually. It is an area in source pixels. Clean, Balanced and Detailed give uncertain patches below that area a stronger chance of merging with a neighboring fill. Isolated artwork and well-supported accents can survive below the threshold. Inspect fine lettering and holes at high zoom before cutting. A heavily blurred stroke can share the same colors as an edge fringe.
+
 Stacked mode generates a backing from the exterior of the foreground, fills enclosed gaps and retains disconnected pieces. Separated keeps per-color geometry. Outline only produces the backing by itself.
 
 ## Review and edit

@@ -60,22 +60,50 @@ fun Ring.flatten(tolerance: Double): List<Vec> {
 
 // Least squares with fixed end tangents. Parameterize by filtered arc length
 // to avoid giving diagonal runs disproportionately long handles.
-internal fun fitChain(raw: List<Vec>, error: Double, closed: Boolean): List<Segment> {
+internal fun fitChain(raw: List<Vec>, error: Double, closed: Boolean, samples: EdgeSamples): List<Segment> {
     val n = raw.lastIndex
+    if ((raw.last()-raw.first()).length() == n.toDouble()) return listOf(Segment(raw.first(),raw.last()))
     val result = mutableListOf<Segment>()
+    val offsets = raw.zipWithNext(samples::shift)
+    fun refined(i: Int): Vec {
+        if (!closed && (i <= 0 || i >= n)) return raw[i.coerceIn(0,n)]
+        val j = (i+n)%n
+        return raw[j]+(offsets[(j+n-1)%n]+offsets[j])*.5
+    }
     fun at(i: Int) = raw[if (closed) (i+n)%n else i.coerceIn(0,n)]
     fun corner(i: Int): Boolean {
         if (!closed && (i < 2 || i > n-2)) return false
         val p = at(i)
         val left = p-at(i-4)
         val right = at(i+4)-p
-        return left.unit().dot(right.unit()) < 0.38 &&
+        val vertex = refined(i)
+        return (vertex-refined(i-3)).unit().dot((refined(i+3)-vertex).unit()) < .55 &&
+            left.unit().dot(right.unit()) < 0.38 &&
             (p-at(i-2)).dot(at(i+2)-p) <= 0
     }
     val hard = BooleanArray(n+1) { n <= 8 || corner(it) || (!closed && (it == 0 || it == n)) }
     val pts = Array(n+1) { i ->
         if (hard[i]) raw[i]
-        else ((at(i-2)+at(i+2)+(at(i-1)+at(i+1))*2.0+at(i)*3.0)*(1.0/9)).rounded()
+        else ((refined(i-2)+refined(i+2)+(refined(i-1)+refined(i+1))*2.0+refined(i)*3.0)*(1.0/9)).rounded()
+    }
+    // Protect long flat flanks inside a curved chain. A varying coverage
+    // offset identifies a tangent staircase, even along a straight grid run.
+    var run = 0
+    for (end in 1..n) {
+        if (end < n && raw[end+1]-raw[end] == raw[end]-raw[end-1]) continue
+        if (end-run >= 8 && (run until end).all { (offsets[it]-offsets[run]).length() <= .08 }) {
+            for (i in listOf(run,end)) {
+                hard[i] = true
+                pts[i] = raw[i]
+            }
+        }
+        run = end
+    }
+    if (closed && (hard[0] || hard[n])) {
+        hard[0] = true
+        hard[n] = true
+        pts[0] = raw[0]
+        pts[n] = raw[n]
     }
     val arc = DoubleArray(n+1)
     for (i in 1..n) arc[i] = arc[i-1] + (pts[i]-pts[i-1]).length()
@@ -97,13 +125,20 @@ internal fun fitChain(raw: List<Vec>, error: Double, closed: Boolean): List<Segm
         fun u(i: Int) = (arc[i]-arc[lo])/(arc[hi]-arc[lo])
         var lineError = 0.0
         for (i in lo+1 until hi) {
-            val v = raw[i]-a
+            val v = refined(i)-a
             val t = (v.dot(chord)/(len*len)).coerceIn(0.0,1.0)
             lineError = max(lineError,(v-chord*t).length())
         }
-        if (lineError <= error * 0.86) {
+        if (lineError <= error * 0.72) {
             result.add(Segment(a,b))
             return
+        }
+        if (hi-lo >= 16) {
+            val circular = circularFit(pts.asList().subList(lo,hi+1),false,min(.32,error*.6))
+            if (circular != null) {
+                result.addAll(circular)
+                return
+            }
         }
         val span = min(5,(hi-lo)/2)
         fun tangent(i: Int, dir: Int): Vec {
@@ -137,7 +172,7 @@ internal fun fitChain(raw: List<Vec>, error: Double, closed: Boolean): List<Segm
         var worst = 0.0
         var split = mid
         for (i in lo+1 until hi) {
-            val d = (cubic.at(u(i))-raw[i]).length()
+            val d = (cubic.at(u(i))-refined(i)).length()
             if (d > worst) {
                 worst = d
                 split = i
@@ -159,5 +194,22 @@ internal fun fitChain(raw: List<Vec>, error: Double, closed: Boolean): List<Segm
         fit(start,i)
         start = i
     }
-    return result
+    // Recheck the whole accumulated run to prevent drift across short splits.
+    return buildList {
+        var i = 0
+        while (i < result.size) {
+            val first = result[i++]
+            var merged = first
+            if (first.c1 == null) {
+                val start = i
+                while (i < result.size && result[i].c1 == null) {
+                    val direction = (result[i].b-first.a).unit()
+                    if ((result[i].b-result[i].a).dot(direction) <= 0 ||
+                        (start..i).any { abs((result[it].a-first.a).cross(direction)) > .08 }) break
+                    merged = Segment(first.a,result[i++].b)
+                }
+            }
+            add(merged)
+        }
+    }
 }

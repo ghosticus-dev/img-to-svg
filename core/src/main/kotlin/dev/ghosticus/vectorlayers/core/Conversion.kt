@@ -212,7 +212,8 @@ class Converter(private val segmenter: Segmenter = Palette, private val tracer: 
         // Fit color layers first so their chain order matches Separated mode.
         val traced = layers + listOfNotNull(backing)
         progress.onStage(Stage.FITTING, 0.0)
-        val geometry = if (reference) traced else fitLayers(traced, size, labels, settings.effectiveFitError)
+        val geometry = if (reference) traced else fitLayers(traced, size, labels, settings.effectiveFitError,
+            EdgeSamples(source, labels, layers.map { it.rgb }, separation.background))
         val ordered = when (settings.layerMode) {
             LayerMode.SEPARATED -> geometry
             LayerMode.STACKED -> geometry.filter { it.isBacking } + geometry.filter { !it.isBacking }

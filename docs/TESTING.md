@@ -12,6 +12,8 @@ See [setup](SETUP.md) for the build environment and [historical phase reports](p
 
 ## Geometry and export verification
 
+Run `:core:adaptiveBenchmark -PrunName=candidate` to write generated inputs, vector renders, SVG, DXF and per-case measurements under `fixtures/outputs/iiic/candidate/`. Use a separate run name for the baseline. For the pre-III-C commit, copy the benchmark task from `core/build.gradle.kts` and its `AdaptiveBenchmark.kt` test source into a separate checkout. Use the same JDK, run the task alone and compare input PNG bytes before interpreting differences. See the [Phase III-C report](phases/phase-03c-adaptive-quality.md) for metric definitions.
+
 Use synthetic cases for small features, holes, shared boundaries and invalid edits. The `:core:preview`, `:core:quality` and `:core:stacked` harnesses accept a local PNG via `-Pinput=path/to/example.png`. See [fixture instructions](../fixtures/README.md) for output locations. The optional `scripts/validate-quality.py` uses resvg and ezdxf to render SVG and parse DXF independently, then compares contours and shared cut sets.
 
 Regenerate baseline and candidate outputs from identical inputs and settings in separate directories. Compare SVG, DXF and PNG files byte for byte and assess timing and heap CSVs separately. Record the commits, fixture set and any unintended differences. A match shows that the captured files were unchanged for those cases. Visual review, independent parsers, runtime tests and fabrication checks answer different questions.

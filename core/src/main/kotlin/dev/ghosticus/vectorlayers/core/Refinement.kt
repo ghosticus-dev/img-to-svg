@@ -4,10 +4,12 @@ import java.util.BitSet
 
 // Work on one partition. A reassignment simultaneously removes and adds a pixel.
 internal fun refine(
-    labels: IntArray, w: Int, queue: IntArray, colors: List<Int>, settings: Settings, image: Raster
+    labels: IntArray, w: Int, queue: IntArray, colors: List<Int>, settings: Settings, image: Raster,
+    profile: RasterProfile, background: Int?
 ) {
     val clean = settings.preset == Preset.CLEAN
     val detailed = settings.preset == Preset.DETAILED
+    val degraded = profile.noisy || profile.compressed
     val limit = when {
         clean -> 90
         detailed -> 10
@@ -31,7 +33,9 @@ internal fun refine(
         }
     }
     // A first pass may join neighboring islands or expose an edge sliver.
-    repeat(2) {
+    val passes = if (clean) 5 else if (degraded || profile.small) 3 else 2
+    repeat(passes) {
+        var changed = false
         val seen = BitSet(labels.size)
         for (start in labels.indices) {
             val ink = labels[start]
@@ -68,8 +72,10 @@ internal fun refine(
             val shadeLimit = if (detailed) limit else if (clean) 300 else 180
             if (end > maxOf(shadeLimit, settings.minPixels) || end == labels.size) continue
             val dominant = votes.indices.maxBy { votes[it] } - 1
+            // Prefer a continuous contact over an incidental one-pixel touch.
+            if (votes[0] > 0 && votes[0] == votes.sum()) continue
             val neighbor = colors.indices.filter { votes[it+1] > 0 }.minByOrNull {
-                rgbDistance(colors[it],colors[ink])
+                (rgbDistance(colors[it],colors[ink])+similar/4).toDouble() / votes[it+1]
             }
             val other = if (neighbor != null && rgbDistance(colors[neighbor],colors[ink]) < similar)
                 neighbor else dominant
@@ -89,22 +95,28 @@ internal fun refine(
             val dither = end <= limit && contrast < similar && (interior*4 < end || weak || clean || end <= 8)
             val isolatedNoise = end <= 2 && exact == 0 && (weak || mixedEdge || contrast < 18000)
             val fringe = end < 12 && votes[0] > 0 && weak && interior < 2
-            // A blend can match a real ink elsewhere almost exactly. At a
-            // junction check the local color segment before keeping a dot.
-            val blend = end == 1 && mixedEdge && !detailed && dominant >= 0 &&
-                colors.indices.any { j ->
-                    j != dominant && votes[j+1] > 0 &&
-                        nearMix(image[start] and 0xffffff,colors[dominant],colors[j])
+            // Test slivers against the local pair even when a distant ink matches.
+            val blend = mixedEdge && interior == 0 && end <= limit &&
+                (exact < end || degraded || end == 1 && !detailed) && votes.indices.any { j ->
+                    if (votes[j] == 0 || j == dominant+1) return@any false
+                    val a = colors.getOrNull(dominant) ?: background ?: return@any false
+                    val b = colors.getOrNull(j-1) ?: background ?: return@any false
+                    (0 until end).count { nearMix(image[queue[it]] and 0xffffff,a,b) } * 4 >= end*3
                 }
-            if (speck || dither || ambiguous || isolatedNoise || fringe || blend) {
+            val belowMinimum = end < settings.minPixels && contrast < similar*3 &&
+                (weak || exact*2 < end && supported < end)
+            if (exact == end && end > 2 && !degraded && !blend) continue
+            if (speck || dither || ambiguous || isolatedNoise || fringe || blend || belowMinimum) {
                 val fill = if (blend || fringe || end <= 2 && weak) dominant else other
+                changed = true
                 for (k in 0 until end) labels[queue[k]] = fill
             }
         }
+        if (!changed) return
     }
 }
 
-private fun nearMix(pixel: Int, a: Int, b: Int): Boolean {
+internal fun nearMix(pixel: Int, a: Int, b: Int): Boolean {
     // Project the sample onto the line between the two adjacent fills.
     val aa = rgbDistance(pixel,a).toDouble()
     val bb = rgbDistance(pixel,b).toDouble()

@@ -3,8 +3,8 @@ package dev.ghosticus.vectorlayers.core
 import dev.ghosticus.vectorlayers.core.model.RasterSize
 import kotlin.math.*
 
-private class Chain(val grid: List<Vec>, error: Double, closed: Boolean) {
-    var curves = fitChain(grid,error,closed)
+private class Chain(val grid: List<Vec>, error: Double, closed: Boolean, samples: EdgeSamples, circle: List<Segment>?) {
+    var curves = circle ?: fitChain(grid,error,closed,samples)
     var exact = false
     fun restore() {
         if (exact) return
@@ -39,7 +39,7 @@ private fun unitGrid(ring: Ring) = buildList {
 }
 
 // A vertex where more than two edges meet must be fixed for every incident ink.
-internal fun fitLayers(layers: List<Layer>, size: RasterSize, labels: ByteArray, error: Double): List<Layer> {
+internal fun fitLayers(layers: List<Layer>, size: RasterSize, labels: ByteArray, error: Double, samples: EdgeSamples): List<Layer> {
     val (w,h) = size
     fun label(x: Int, y: Int) = if (x in 0 until w && y in 0 until h) labels[y*w+x].toInt() else 0
     fun junction(p: Vec): Boolean {
@@ -73,11 +73,16 @@ internal fun fitLayers(layers: List<Layer>, size: RasterSize, labels: ByteArray,
             val canonical = if (reverse) part.asReversed() else part
             // Limit the scope of a rollback on long silhouettes. Canonical
             // direction gives adjacent inks exactly the same subdivision.
-            val count = 1 + canonical.lastIndex / 160
+            val circle = if (cuts.isEmpty() && canonical.size in 25..32769) {
+                val crossings = canonical.zipWithNext { a,b -> (a+b)*.5 + samples.shift(a,b) }
+                circularFit(crossings + crossings.first(),true,error)
+            } else null
+            val straight = (canonical.last()-canonical.first()).length() == canonical.lastIndex.toDouble()
+            val count = if (circle != null || straight) 1 else 1 + canonical.lastIndex / 160
             val pieces = (0 until count).map { k ->
                 val piece = canonical.subList(k*canonical.lastIndex/count,
                     (k+1)*canonical.lastIndex/count+1)
-                Use(chains.getOrPut(piece) { Chain(piece,error,cuts.isEmpty() && count == 1) }, reverse)
+                Use(chains.getOrPut(piece) { Chain(piece,error,cuts.isEmpty() && count == 1,samples,circle) }, reverse)
             }
             if (reverse) pieces.asReversed() else pieces
         }

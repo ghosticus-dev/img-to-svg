@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — Phase III-C
+
+- Clean, Balanced and Detailed adapt palette selection and fragment cleanup to raster size, noise and compression. Minimum Feature Size gives uncertain patches below the requested area more weight during cleanup.
+- Shared boundaries use source coverage, straight runs and circular fits. Circles and arcs remain editable Bézier segments in existing projects and exports.
+- Added a [repeatable conversion benchmark and comparisons](docs/phases/phase-03c-adaptive-quality.md).
+
 ## v0.3.0-desktop
 
 - Portable Windows x64 distribution with a bundled Java runtime.

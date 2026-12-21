@@ -16,6 +16,14 @@ tasks.test {
     useJUnit()
 }
 
+tasks.register<JavaExec>("adaptiveBenchmark") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.ghosticus.vectorlayers.core.AdaptiveBenchmarkKt")
+    workingDir = rootDir
+    maxHeapSize = "512m"
+    args(providers.gradleProperty("runName").getOrElse("candidate"))
+}
+
 tasks.register<JavaExec>("preview") {
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("dev.ghosticus.vectorlayers.core.TestPreviewKt")
