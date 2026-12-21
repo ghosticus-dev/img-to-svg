@@ -29,3 +29,7 @@ A shared Kotlin/JVM core handles tracing, geometry validation, editing, project 
 - [Development case study](docs/DEVELOPMENT_CASE_STUDY.md), [phase reports](docs/phases/README.md) and [GitHub Wiki](https://github.com/ghosticus-dev/img-to-svg/wiki)
 
 Licensed under the [Apache License 2.0](LICENSE). Desktop distributions include third-party notices and bundled JDK legal files.
+
+## Image copyright
+
+Converting an image to SVG or DXF leaves the original image's copyright with its rights holder. Only convert, use, or share artwork if you own the rights, have permission, or are otherwise allowed by law.
