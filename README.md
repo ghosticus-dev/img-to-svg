@@ -1,14 +1,24 @@
 # Img-to-SVG
 
-Img-to-SVG runs offline on Android and Windows x64. It turns a flat-color illustration into layered vector artwork for fabrication: one editable SVG/DXF layer per color plus a solid base silhouette that sits underneath. Everything runs on the device. The Android app requests no network or storage permissions, and projects never leave app-private storage unless you export them.
+Img-to-SVG runs offline on Android, Windows x64 and macOS (Apple Silicon and Intel). It turns a flat-color illustration into layered vector artwork for fabrication: one editable SVG/DXF layer per color plus a solid base silhouette that sits underneath. Everything runs on the device. The Android app requests no network or storage permissions, and projects never leave app-private storage unless you export them.
 
 ## Try the Windows build
 
 Download `Img-to-SVG-Windows-x64.zip` from the [official v0.3.0 release](https://github.com/ghosticus-dev/img-to-svg/releases/tag/v0.3.0), or [build it locally](SETUP.md#windows-desktop). Extract the whole ZIP and open `Img-to-SVG/Img-to-SVG.exe`. Keep the app and runtime folders beside it. Java is included.
 
-Drop a PNG, JPEG or WebP into the window and press **Ctrl+Enter**. Press **3** to compare the source and vector, **5** to inspect outlines and **1** to return to the assembled artwork. Scroll to zoom, drag to pan and double-click to fit. Press **F1** for shortcuts.
+## Try the macOS build
 
-Windows stores data under `%LOCALAPPDATA%\Img-to-SVG`. Use the File menu to save an editable `.imgsvg` package or project folder. Import a package or a folder's `project.json` with **Ctrl+Shift+O**. Android uses the same project files internally and supports `.imgsvg` package import and export through the system file picker.
+1. Open **Apple menu → About This Mac**. For an Apple chip, choose `Img-to-SVG-macOS-ARM64.zip`. For an Intel processor, choose `Img-to-SVG-macOS-x64.zip`.
+2. Sign in to GitHub, open a successful [macOS portable builds run](https://github.com/ghosticus-dev/img-to-svg/actions/workflows/macos.yml) and download the matching artifact. Extract the GitHub archive, then double-click the ZIP inside it. [Build instructions](SETUP.md#macos-desktop) cover expired artifacts and checksum verification.
+3. Drag `Img-to-SVG.app` to Applications and open it. The app includes Java and needs no installer or developer tools.
+
+The app is ad-hoc signed and has no Apple notarization. Gatekeeper may block the first launch. Only if you trust the source and have verified the download, follow [Apple’s guidance](https://support.apple.com/en-us/102445) for **System Settings → Privacy & Security → Open Anyway**. Stop if macOS reports damage or malware.
+
+## Desktop quick start
+
+Use **Command** in place of **Ctrl** on macOS and **Command+Shift+Z** to redo. Drop a PNG, JPEG or WebP into the window and press **Ctrl+Enter**. Press **3** to compare the source and vector, **5** to inspect outlines and **1** to return to the assembled artwork. Scroll to zoom, drag to pan and double-click to fit. Press **F1** for shortcuts.
+
+macOS stores data under `~/Library/Application Support/Img-to-SVG`. Windows stores data under `%LOCALAPPDATA%\Img-to-SVG`. Use the File menu to save an editable `.imgsvg` package or project folder. Import a package or a folder's `project.json` with **Ctrl+Shift+O**. Android uses the same project files internally and supports `.imgsvg` package import and export through the system file picker.
 
 We're looking for testers who work with layered artwork. When reporting a tracing problem, include the preset, layer mode, export format and a small example you can share.
 
@@ -31,7 +41,7 @@ We're looking for testers who work with layered artwork. When reporting a tracin
   - Canvas: pan, pinch and double-tap zoom, and fit to view.
   - Views: Vector, Original, Compare (with a divider slider), Layer (one layer alone) and Outlines. A checkerboard shows transparency. Curves are rendered as real cubic Béziers.
   - Layer panel: show/hide, lock, rename, recolor, move up/down and delete, with undo/redo and "Reset to original". The base is labeled, locked by default for new projects, pinned to the bottom, can be shown alone, and can be regenerated explicitly once unlocked. "Convert again" makes a new project and leaves your edits intact.
-  - Interactive editing: dedicated **Inspect**, **Shape**, and **Node** modes on both Windows and Android. Select shapes (on canvas or from the layer's shape list), move, resize, delete, move between layers, fill holes, clean up small fragments with a preview, and union/subtract shapes. In Node mode, select/move/insert/delete anchors, edit cubic Bézier handles, convert segments between curves and straight lines, toggle smooth/corner anchors, and optionally link shared boundaries in Separated mode. All edits are validated before commit and undo/redo operates in single steps.
+  - Interactive editing: dedicated **Inspect**, **Shape**, and **Node** modes on desktop and Android. Select shapes (on canvas or from the layer's shape list), move, resize, delete, move between layers, fill holes, clean up small fragments with a preview, and union/subtract shapes. In Node mode, select/move/insert/delete anchors, edit cubic Bézier handles, convert segments between curves and straight lines, toggle smooth/corner anchors, and optionally link shared boundaries in Separated mode. All edits are validated before commit and undo/redo operates in single steps.
 - **Export.**
   - Formats: SVG or DXF.
   - Scope: all visible layers combined, one file per visible layer (into a folder you pick), the selected layer, or the base only.
@@ -49,7 +59,7 @@ The conversion engine lives in a plain Kotlin/JVM module (`core`) and has no And
 - The versioned JSON project format (kotlinx.serialization), with validation.
 - Shared workflow rules: conversion options, import validation and messages, the editing session and export planning.
 
-The Android app adds the Compose UI and platform adapters (decoding, document access, storage location, rendering, lifecycle) on top of this module. Windows uses the same engine and project format. [ARCHITECTURE.md](ARCHITECTURE.md) describes the module boundary and adapters.
+The Android app adds the Compose UI and platform adapters (decoding, document access, storage location, rendering, lifecycle) on top of this module. The desktop app uses the same engine and project format. [ARCHITECTURE.md](ARCHITECTURE.md) describes the module boundary and adapters.
 
 ```kotlin
 import dev.ghosticus.vectorlayers.core.*

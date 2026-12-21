@@ -22,7 +22,9 @@ cp desktop/packaging/README-macOS.txt "$stage/README.txt"
 # Seal nested runtime code before the outer bundle. No Developer ID or hardened runtime.
 contents="$stage/$app/Contents"
 runtime="$contents/runtime"
-find "$runtime" -type f -name '*.dylib' -exec codesign --force --sign - {} \;
+while IFS= read -r -d '' library; do
+  codesign --force --sign - "$library"
+done < <(find "$runtime" -type f -name '*.dylib' -print0)
 codesign --force --sign - "$runtime"
 codesign --force --sign - "$stage/$app"
 ditto -c -k --norsrc "$stage" "$work/$zip"
@@ -41,7 +43,9 @@ test -s "$out/README.txt"
 plutil -lint "$contents/Info.plist"
 codesign --verify --deep --strict --verbose=2 "$out/$app"
 jar=( "$contents"/app/skiko-awt-runtime-macos-*.jar )
-unzip -p "${jar[0]}" '*.dylib' > "$work/skiko.dylib"
+# Skiko ships both architectures in one JAR. Extract only the library the JVM loads.
+skia="libskiko-macos-$(echo "$arch" | tr '[:upper:]' '[:lower:]').dylib"
+unzip -p "${jar[0]}" "$skia" > "$work/skiko.dylib"
 for binary in "$launcher" "$home/lib/server/libjvm.dylib" "$work/skiko.dylib"; do
   file "$binary"
   lipo "$binary" -verify_arch "$cpu"

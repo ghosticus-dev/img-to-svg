@@ -1,6 +1,6 @@
 # Development setup
 
-Img-to-SVG is a Kotlin project for Android and Windows with a standalone JVM core. The instructions below support a reproducible Windows x64 development environment. A network connection is needed during initial setup and dependency downloads; the conversion engine operates offline.
+Img-to-SVG is a Kotlin project for Android, Windows and macOS with a standalone JVM core. The instructions below support a reproducible Windows x64 development environment. A network connection is needed during initial setup and dependency downloads; the conversion engine operates offline.
 
 ## Pinned development stack
 
@@ -49,6 +49,18 @@ After bootstrap, the equivalent direct Gradle tasks (with JDK 17 and SDK configu
 Android Studio is optional; install a compatible release from the official Android Studio download page to use its IDE/SDK Manager or Device Manager. The initial dependency fetch requires internet, but the app declares no INTERNET permission.
 
 ## Build verification
+
+## macOS desktop
+
+In [Actions → macOS portable builds](https://github.com/ghosticus-dev/img-to-svg/actions/workflows/macos.yml), select **Run workflow**, choose `main` and confirm. This manual workflow uses standard public-repository runners `macos-15` (ARM64) and `macos-15-intel` (x64), Temurin 17, Gradle caching and the checked-in wrapper. Each job runs the core and desktop tests with synthetic fixtures and packages the app. It checks the extracted launcher, JVM and native Skiko architecture, verifies the ad-hoc signature and runs the packaged self-check. Interactive testing remains separate.
+
+Download the matching artifact from the run summary within seven days. Extract the outer archive. From that directory, verify the inner ZIP before opening it in Finder.
+
+```sh
+shasum -a 256 -c Img-to-SVG-macOS-*.zip.sha256
+```
+
+See [launch instructions](README.md#try-the-macos-build) for architecture selection and Gatekeeper. To build locally on a Mac with a native JDK 17 and Xcode command line tools, run `./gradlew :core:test :desktop:test :desktop:portableZip`. The ZIP and checksum appear in `build/dist`. To use a custom library, run `/Applications/Img-to-SVG.app/Contents/MacOS/Img-to-SVG --data-dir "$HOME/My Projects"`.
 
 ## Windows desktop
 

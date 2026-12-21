@@ -1,6 +1,6 @@
 # Architecture
 
-Android and Windows share the engine, workflow rules and project storage. Each app owns its UI and platform integration.
+Android, Windows and macOS share the engine, workflow rules and project storage. Windows and macOS share one Compose Desktop UI. Android has its own UI and platform integration.
 
 ## Modules
 
@@ -62,7 +62,9 @@ The format is identical on every platform:
 
 ## Desktop runtime and project exchange
 
-`Main` handles startup, menus and window events. `AppState` coordinates background conversion, editing, debounced saves and exports. Closing the window waits asynchronously for pending changes. Compose Desktop draws the canvas and layer controls. AWT supplies native file dialogs.
+`Main` handles startup, menus and window events. `AppState` coordinates background conversion, editing, debounced saves and exports. Closing the window waits asynchronously for pending changes. Compose Desktop draws the canvas and layer controls. The macOS Quit handler routes Command+Q through the same shutdown path. AWT supplies native file dialogs and file lists for drops. The desktop data directory defaults to `~/Library/Application Support/Img-to-SVG` on macOS and `%LOCALAPPDATA%\Img-to-SVG` on Windows. In descending priority, `--data-dir`, `imgtosvg.dataDir` and `IMG_TO_SVG_DATA_DIR` override the default.
+
+Gradle resolves Compose and Skiko for the host JVM architecture. The desktop build renders ICO and ICNS icons from the same logo paths. Each host builds a jlink runtime and a jpackage application image. On macOS, `scripts/package-macos.sh` ad-hoc signs the staged runtime and bundle, archives them with `ditto` to preserve permissions and symlinks, then checks the extracted app and runs its headless self-check.
 
 Skiko exposes the Skia codec stack already shipped for rendering, including WebP support. Skiko uses Apache 2.0 and Skia uses a BSD-style license. The ZIP includes third-party notices and JDK legal files. The measured Windows x64 distribution occupies about 114 MB extracted, including a 66 MB jlink runtime and 48 MB of app files.
 
