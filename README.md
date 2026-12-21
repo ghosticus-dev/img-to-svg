@@ -4,12 +4,12 @@ Img-to-SVG runs offline on Android, Windows x64 and macOS (Apple Silicon and Int
 
 ## Try the Windows build
 
-Download `Img-to-SVG-Windows-x64.zip` from the [official v0.3.0 release](https://github.com/ghosticus-dev/img-to-svg/releases/tag/v0.3.0), or [build it locally](SETUP.md#windows-desktop). Extract the whole ZIP and open `Img-to-SVG/Img-to-SVG.exe`. Keep the app and runtime folders beside it. Java is included.
+Download `Img-to-SVG-Windows-x64.zip` from the [official desktop release](https://github.com/ghosticus-dev/img-to-svg/releases/tag/v0.3.0-desktop), or [build it locally](SETUP.md#windows-desktop). Extract the whole ZIP and open `Img-to-SVG/Img-to-SVG.exe`. Keep the app and runtime folders beside it. Java is included.
 
 ## Try the macOS build
 
 1. Open **Apple menu → About This Mac**. For an Apple chip, choose `Img-to-SVG-macOS-ARM64.zip`. For an Intel processor, choose `Img-to-SVG-macOS-x64.zip`.
-2. Sign in to GitHub, open a successful [macOS portable builds run](https://github.com/ghosticus-dev/img-to-svg/actions/workflows/macos.yml) and download the matching artifact. Extract the GitHub archive, then double-click the ZIP inside it. [Build instructions](SETUP.md#macos-desktop) cover expired artifacts and checksum verification.
+2. Download the matching ZIP and its SHA-256 checksum from the [official desktop release](https://github.com/ghosticus-dev/img-to-svg/releases/tag/v0.3.0-desktop). See the [macOS build instructions](SETUP.md#macos-desktop) for checksum verification. Double-click the ZIP to extract it.
 3. Drag `Img-to-SVG.app` to Applications and open it. The app includes Java and needs no installer or developer tools.
 
 The app is ad-hoc signed and has no Apple notarization. Gatekeeper may block the first launch. Only if you trust the source and have verified the download, follow [Apple’s guidance](https://support.apple.com/en-us/102445) for **System Settings → Privacy & Security → Open Anyway**. Stop if macOS reports damage or malware.
