@@ -137,7 +137,7 @@ fun ProjectPanel(state: AppState, project: Project, modifier: Modifier = Modifie
                 if (state.exporting) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 else IconLabel(Icons.Export, if (prefs.scope == ExportScope.EACH_VISIBLE_LAYER && chosen.size > 1) "Export to folder…" else "Export ${prefs.format.name}…")
                 Spacer(Modifier.width(8.dp))
-                Text("Ctrl+E", style = MaterialTheme.typography.labelSmall)
+                Text("$primaryKey+E", style = MaterialTheme.typography.labelSmall)
             }
         }
     }

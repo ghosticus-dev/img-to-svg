@@ -83,7 +83,8 @@ object SelfCheck {
                 val home = Path.of(System.getProperty("java.home")).toAbsolutePath().normalize()
                 if (appPath != null) {
                     val appDir = Path.of(appPath).toAbsolutePath().parent
-                    require(home.startsWith(appDir.resolve("runtime"))) { "java.home $home is outside the application folder $appDir" }
+                    val root = if (appDir.fileName.toString() == "MacOS") appDir.parent else appDir
+                    require(home.startsWith(root.resolve("runtime"))) { "java.home $home is outside the application folder $appDir" }
                     "runtime inside the application folder: $home"
                 } else "not packaged; running on $home"
             }

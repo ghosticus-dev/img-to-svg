@@ -9,6 +9,8 @@ import java.nio.file.StandardOpenOption
 import java.time.Instant
 import java.util.Properties
 
+val isMac = System.getProperty("os.name").startsWith("Mac")
+
 /**
  * Where the desktop app keeps its data, and its small settings file.
  *
@@ -70,6 +72,7 @@ class DesktopEnvironment(val dataDir: Path) {
                 ?: System.getProperty("imgtosvg.dataDir")
                 ?: System.getenv("IMG_TO_SVG_DATA_DIR")
             if (!chosen.isNullOrBlank()) return Paths.get(chosen).toAbsolutePath().normalize()
+            if (isMac) return Paths.get(System.getProperty("user.home"), "Library", "Application Support", APP_NAME)
             val local = System.getenv("LOCALAPPDATA")
             if (!local.isNullOrBlank()) return Paths.get(local, APP_NAME)
             return Paths.get(System.getProperty("user.home"), ".img-to-svg")

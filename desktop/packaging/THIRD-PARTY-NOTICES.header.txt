@@ -1,4 +1,4 @@
-Img-to-SVG for Windows - third-party notices
+Img-to-SVG desktop - third-party notices
 ========================================================================
 
 Img-to-SVG is copyright 2026 ghosticus-dev. It is under private development;
@@ -10,12 +10,12 @@ below. Upstream notices are authoritative where they differ from this
 summary.
 
 1. JAVA RUNTIME (runtime/)
-   A reduced Microsoft Build of OpenJDK 17 runtime image created with jlink.
+   A reduced OpenJDK 17 runtime image created with jlink.
    License: GNU General Public License, version 2, with the Classpath
    Exception. The complete license texts for every runtime module, including
-   the third-party code inside the JDK, are in runtime\legal\<module>\.
+   the third-party code inside the JDK, are in the runtime's legal directory.
 
-2. NATIVE GRAPHICS LIBRARY (app\skiko-awt-runtime-windows-x64-*.jar)
+2. NATIVE GRAPHICS LIBRARY (skiko-awt-runtime-*.jar)
    Skiko (Apache License 2.0) contains Skia (BSD 3-Clause) statically linked
    with the third-party libraries Skia uses for image codecs, fonts and text:
      - libpng ................ PNG Reference Library License v2

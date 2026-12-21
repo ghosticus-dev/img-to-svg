@@ -28,6 +28,7 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -358,7 +359,8 @@ fun InteractiveProjectCanvas(
                             val proj = currentProject
                             val scale = canvasState.scale
                             val tool = app.editTool
-                            val additive = event.keyboardModifiers.isCtrlPressed || event.keyboardModifiers.isShiftPressed
+                            val additive = event.keyboardModifiers.isCtrlPressed || event.keyboardModifiers.isMetaPressed ||
+                                event.keyboardModifiers.isShiftPressed
                             val tolPx = if (scale > 0f) 9.0 / scale else 4.0
 
                             when (event.type) {

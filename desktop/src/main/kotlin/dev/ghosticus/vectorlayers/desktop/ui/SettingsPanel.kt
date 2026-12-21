@@ -183,7 +183,7 @@ fun SettingsPanel(state: AppState, image: StagedImage, modifier: Modifier = Modi
             Button(onClick = { state.convert() }, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
                 Text("Convert", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.width(8.dp))
-                Text("Ctrl+Enter", style = MaterialTheme.typography.labelSmall)
+                Text("$primaryKey+Enter", style = MaterialTheme.typography.labelSmall)
             }
         }
     }

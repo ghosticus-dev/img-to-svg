@@ -13,10 +13,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Writes the Windows executable icon from the same logo paths the app window uses, so the
+ * Writes the desktop application icon from the same logo paths the app window uses, so the
  * icon is built rather than stored as a binary. The .ico holds PNG images (Windows Vista+).
  *
- * Run by the desktop build's `windowsIcon` task: `IconFile <output.ico>`.
+ * Run by the desktop build's `desktopIcon` task: `IconFile <output.ico>`.
  */
 object IconFile {
     val SIZES = intArrayOf(16, 20, 24, 32, 40, 48, 64, 128, 256)
@@ -52,9 +52,19 @@ object IconFile {
         }.toByteArray()
     }
 
+    // ICNS image chunks contain PNG data and big-endian lengths including the chunk header.
+    fun icns(): ByteArray {
+        val images = mapOf("icp4" to 16, "icp5" to 32, "icp6" to 64, "ic07" to 128,
+            "ic08" to 256, "ic09" to 512, "ic10" to 1024).mapValues { png(it.value) }
+        return ByteBuffer.allocate(8 + images.values.sumOf { 8 + it.size }).apply {
+            put("icns".toByteArray()).putInt(capacity())
+            images.forEach { (type, data) -> put(type.toByteArray()).putInt(8 + data.size).put(data) }
+        }.array()
+    }
+
     @JvmStatic fun main(args: Array<String>) {
         val out = Path.of(args.single())
         Files.createDirectories(out.toAbsolutePath().parent)
-        Files.write(out, ico())
+        Files.write(out, if (out.toString().endsWith(".icns")) icns() else ico())
     }
 }

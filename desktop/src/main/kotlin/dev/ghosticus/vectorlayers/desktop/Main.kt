@@ -1,5 +1,6 @@
 package dev.ghosticus.vectorlayers.desktop
 
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -20,8 +21,10 @@ import dev.ghosticus.vectorlayers.desktop.platform.NativeDialogs
 import dev.ghosticus.vectorlayers.desktop.ui.App
 import dev.ghosticus.vectorlayers.desktop.ui.AppTheme
 import dev.ghosticus.vectorlayers.desktop.ui.Logo
-import dev.ghosticus.vectorlayers.desktop.ui.handleCtrlKey
+import dev.ghosticus.vectorlayers.desktop.ui.handlePrimaryKey
 import dev.ghosticus.vectorlayers.desktop.ui.handleKey
+import dev.ghosticus.vectorlayers.desktop.platform.isMac
+import java.awt.Desktop
 import java.awt.Dimension
 import java.awt.Frame
 import java.nio.file.Files
@@ -66,6 +69,15 @@ fun main(args: Array<String>) {
                 exitApplication()
             }
         }
+        if (isMac) DisposableEffect(Unit) {
+            val desktop = Desktop.getDesktop()
+            desktop.setQuitHandler { _, response ->
+                // Defer termination to the same asynchronous save used by window close.
+                response.cancelQuit()
+                closeApp()
+            }
+            onDispose { desktop.setQuitHandler(null) }
+        }
         val windowState = rememberWindowState(size = DpSize(1440.dp, 900.dp), position = WindowPosition(Alignment.Center))
         val title = state.project?.name?.let { "$it — Img-to-SVG" }
             ?: state.staged?.let { "New project — Img-to-SVG" } ?: "Img-to-SVG"
@@ -74,7 +86,7 @@ fun main(args: Array<String>) {
             state = windowState,
             title = title,
             icon = rememberVectorPainter(Logo.vector),
-            onPreviewKeyEvent = { handleCtrlKey(state, it) },
+            onPreviewKeyEvent = { handlePrimaryKey(state, it) },
             onKeyEvent = { handleKey(state, it) }
         ) {
             remember { frame = window; window.minimumSize = Dimension(1100, 680) }
@@ -85,24 +97,24 @@ fun main(args: Array<String>) {
             val inProject = state.project != null && state.staged == null
             MenuBar {
                 Menu("File", mnemonic = 'F') {
-                    Item("New from image…", shortcut = KeyShortcut(Key.O, ctrl = true), enabled = !state.converting) { state.openImageDialog() }
-                    Item("Import project…", shortcut = KeyShortcut(Key.O, ctrl = true, shift = true)) { state.importProjectDialog() }
+                    Item("New from image…", shortcut = shortcut(Key.O), enabled = !state.converting) { state.openImageDialog() }
+                    Item("Import project…", shortcut = shortcut(Key.O, shift = true)) { state.importProjectDialog() }
                     Separator()
-                    Item("Convert", shortcut = KeyShortcut(Key.Enter, ctrl = true), enabled = state.staged != null && !state.converting) { state.convert() }
-                    Item("Save", shortcut = KeyShortcut(Key.S, ctrl = true), enabled = inProject) { state.saveNow() }
-                    Item("Export…", shortcut = KeyShortcut(Key.E, ctrl = true), enabled = inProject) { state.export() }
-                    Item("Export selected layer…", shortcut = KeyShortcut(Key.E, ctrl = true, shift = true),
+                    Item("Convert", shortcut = shortcut(Key.Enter), enabled = state.staged != null && !state.converting) { state.convert() }
+                    Item("Save", shortcut = shortcut(Key.S), enabled = inProject) { state.saveNow() }
+                    Item("Export…", shortcut = shortcut(Key.E), enabled = inProject) { state.export() }
+                    Item("Export selected layer…", shortcut = shortcut(Key.E, shift = true),
                         enabled = inProject && state.selectedLayerId != null) { state.export(state.selectedLayerId) }
                     Separator()
                     Item("Save project as package (.imgsvg)…", enabled = inProject) { state.project?.let { state.exportProjectPackage(it.id) } }
                     Item("Save project as folder…", enabled = inProject) { state.project?.let { state.exportProjectFolder(it.id) } }
                     Separator()
-                    Item("Close project", shortcut = KeyShortcut(Key.W, ctrl = true), enabled = state.screen == Screen.WORKSPACE) { state.goToLibrary() }
+                    Item("Close project", shortcut = shortcut(Key.W), enabled = state.screen == Screen.WORKSPACE) { state.goToLibrary() }
                     Item("Exit", onClick = closeApp)
                 }
                 Menu("Edit", mnemonic = 'E') {
-                    Item("Undo", shortcut = KeyShortcut(Key.Z, ctrl = true), enabled = inProject && state.canUndo) { state.undo() }
-                    Item("Redo", shortcut = KeyShortcut(Key.Y, ctrl = true), enabled = inProject && state.canRedo) { state.redo() }
+                    Item("Undo", shortcut = shortcut(Key.Z), enabled = inProject && state.canUndo) { state.undo() }
+                    Item("Redo", shortcut = if (isMac) shortcut(Key.Z, shift = true) else shortcut(Key.Y), enabled = inProject && state.canRedo) { state.redo() }
                     Separator()
                     Item("Rename project…", enabled = inProject) { state.dialog = UiDialog.RenameProject }
                     Item("Reset to original…", enabled = inProject) { state.dialog = UiDialog.ConfirmReset }
@@ -115,10 +127,10 @@ fun main(args: Array<String>) {
                     Separator()
                     CheckboxItem("Outline base silhouette", checked = state.outlineBase, enabled = inProject) { state.outlineBase = it }
                     Separator()
-                    Item("Zoom in", shortcut = KeyShortcut(Key.Equals, ctrl = true)) { state.canvas.zoomBy(1.25f) }
-                    Item("Zoom out", shortcut = KeyShortcut(Key.Minus, ctrl = true)) { state.canvas.zoomBy(1 / 1.25f) }
-                    Item("Fit to view", shortcut = KeyShortcut(Key.Zero, ctrl = true)) { state.canvas.fit() }
-                    Item("Actual pixels", shortcut = KeyShortcut(Key.One, ctrl = true)) { state.canvas.actualSize() }
+                    Item("Zoom in", shortcut = shortcut(Key.Equals)) { state.canvas.zoomBy(1.25f) }
+                    Item("Zoom out", shortcut = shortcut(Key.Minus)) { state.canvas.zoomBy(1 / 1.25f) }
+                    Item("Fit to view", shortcut = shortcut(Key.Zero)) { state.canvas.fit() }
+                    Item("Actual pixels", shortcut = shortcut(Key.One)) { state.canvas.actualSize() }
                 }
                 Menu("Layer", mnemonic = 'L') {
                     val layer = state.selectedLayerId?.let { state.project?.state?.layer(it) }
@@ -144,3 +156,6 @@ fun main(args: Array<String>) {
         }
     }
 }
+
+private fun shortcut(key: Key, shift: Boolean = false) =
+    KeyShortcut(key, ctrl = !isMac, meta = isMac, shift = shift)

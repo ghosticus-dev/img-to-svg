@@ -47,6 +47,8 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import dev.ghosticus.vectorlayers.desktop.platform.isMac
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
@@ -149,18 +151,18 @@ private fun DialogHost(state: AppState) {
 
 val SHORTCUTS = listOf(
     "Files" to listOf(
-        "Ctrl+O" to "New project from an image",
-        "Ctrl+Shift+O" to "Import a project (.imgsvg or folder)",
-        "Ctrl+Enter" to "Convert",
-        "Ctrl+S" to "Save now (projects also save automatically)",
-        "Ctrl+E" to "Export with the current settings",
-        "Ctrl+Shift+E" to "Export the selected layer",
-        "Ctrl+W" to "Close project and return to projects",
+        "$primaryKey+O" to "New project from an image",
+        "$primaryKey+Shift+O" to "Import a project (.imgsvg or folder)",
+        "$primaryKey+Enter" to "Convert",
+        "$primaryKey+S" to "Save now (projects also save automatically)",
+        "$primaryKey+E" to "Export with the current settings",
+        "$primaryKey+Shift+E" to "Export the selected layer",
+        "$primaryKey+W" to "Close project and return to projects",
         "Drag and drop" to "Drop an image, .imgsvg package or project folder on the window"
     ),
     "Editing" to listOf(
-        "Ctrl+Z" to "Undo",
-        "Ctrl+Y or Ctrl+Shift+Z" to "Redo",
+        "$primaryKey+Z" to "Undo",
+        (if (isMac) redoKeys else "Ctrl+Y or Ctrl+Shift+Z") to "Redo",
         "↑ / ↓" to "Select the layer above or below",
         "Alt+↑ / Alt+↓" to "Move the selected layer up or down",
         "H" to "Hide or show the selected layer",
@@ -176,9 +178,9 @@ val SHORTCUTS = listOf(
         "Mouse wheel" to "Zoom around the pointer",
         "Drag (left or middle button)" to "Pan",
         "Double-click" to "Zoom in, or fit when zoomed",
-        "Ctrl+= / Ctrl+−" to "Zoom in / out",
-        "Ctrl+0" to "Fit to view",
-        "Ctrl+1" to "Actual pixels (100%)",
+        "$primaryKey+= / $primaryKey+−" to "Zoom in / out",
+        "$primaryKey+0" to "Fit to view",
+        "$primaryKey+1" to "Actual pixels (100%)",
         "Esc" to "Cancel a running conversion",
         "F1" to "This list"
     )
@@ -222,11 +224,11 @@ private fun AboutDialog(state: AppState, onClose: () -> Unit) {
 fun appVersion(): String = System.getProperty("jpackage.app-version") ?: "development build"
 
 /**
- * Single-key shortcuts for the workspace. Ctrl combinations are menu accelerators instead, so
+ * Single-key shortcuts for the workspace. Modified combinations are menu accelerators instead, so
  * they work everywhere; plain keys are handled here only when no text field has used them.
  */
 fun handleKey(state: AppState, event: KeyEvent): Boolean {
-    if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || state.dialog != null) return false
+    if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || event.isMetaPressed || state.dialog != null) return false
     if (event.key == Key.F1) { state.dialog = UiDialog.Shortcuts; return true }
     if (event.key == Key.Escape) {
         if (state.previewState != null) { state.cancelDrag(); return true }
@@ -241,6 +243,7 @@ fun handleKey(state: AppState, event: KeyEvent): Boolean {
     when (event.key) {
         Key.DirectionUp -> if (event.isAltPressed) state.moveLayer(1) else state.selectAdjacent(1)
         Key.DirectionDown -> if (event.isAltPressed) state.moveLayer(-1) else state.selectAdjacent(-1)
+        Key.Backspace -> if (isMac) state.deleteContextual() else return false
         Key.Delete -> state.deleteContextual()
         Key.H -> state.toggleVisible()
         Key.L -> state.toggleLocked()
@@ -257,14 +260,17 @@ fun handleKey(state: AppState, event: KeyEvent): Boolean {
     return true
 }
 
-/** Ctrl shortcuts that are not menu accelerators (alternate keys for the same commands). */
-fun handleCtrlKey(state: AppState, event: KeyEvent): Boolean {
-    if (event.type != KeyEventType.KeyDown || !event.isCtrlPressed || state.dialog != null) return false
+/** Primary shortcuts that are not menu accelerators (alternate keys for the same commands). */
+fun handlePrimaryKey(state: AppState, event: KeyEvent): Boolean {
+    if (event.type != KeyEventType.KeyDown || !(if (isMac) event.isMetaPressed else event.isCtrlPressed) || state.dialog != null) return false
     return when {
-        event.key == Key.Z && event.isShiftPressed -> { state.redo(); true }
+        !isMac && event.key == Key.Z && event.isShiftPressed -> { state.redo(); true }
         event.key == Key.Plus || event.key == Key.NumPadAdd -> { state.canvas.zoomBy(1.25f); true }
         event.key == Key.NumPadSubtract -> { state.canvas.zoomBy(1 / 1.25f); true }
         event.key == Key.NumPadEnter -> { state.convert(); true }
         else -> false
     }
 }
+
+internal val primaryKey get() = if (isMac) "Cmd" else "Ctrl"
+internal val redoKeys get() = if (isMac) "Cmd+Shift+Z" else "Ctrl+Y"

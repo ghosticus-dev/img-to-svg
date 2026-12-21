@@ -118,7 +118,7 @@ private fun EmptyLibrary(state: AppState) {
                 OutlinedButton(onClick = { state.importProjectDialog() }) { IconLabel(Icons.Import, "Import project…") }
             }
             Spacer(Modifier.height(16.dp))
-            Text("Ctrl+O opens an image · F1 lists keyboard shortcuts", style = MaterialTheme.typography.bodySmall,
+            Text("$primaryKey+O opens an image · F1 lists keyboard shortcuts", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.outline)
         }
     }

@@ -125,7 +125,7 @@ fun Workspace(state: AppState) {
 private fun TopBar(state: AppState, project: Project?, image: StagedImage?) {
     Row(Modifier.fillMaxWidth().height(52.dp).background(MaterialTheme.colorScheme.surface).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        ToolButton(Icons.Home, "Back to projects", "Ctrl+W") { state.goToLibrary() }
+        ToolButton(Icons.Home, "Back to projects", "$primaryKey+W") { state.goToLibrary() }
         Spacer(Modifier.width(8.dp))
         Column(Modifier.widthIn(max = 260.dp)) {
             val title = project?.name ?: image?.let { state.options.name.ifBlank { it.source.suggestedName } } ?: "New project"
@@ -141,8 +141,8 @@ private fun TopBar(state: AppState, project: Project?, image: StagedImage?) {
         }
         Spacer(Modifier.width(8.dp))
         if (project != null && image == null) {
-            ToolButton(Icons.Undo, "Undo", "Ctrl+Z", enabled = state.canUndo) { state.undo() }
-            ToolButton(Icons.Redo, "Redo", "Ctrl+Y", enabled = state.canRedo) { state.redo() }
+            ToolButton(Icons.Undo, "Undo", "$primaryKey+Z", enabled = state.canUndo) { state.undo() }
+            ToolButton(Icons.Redo, "Redo", redoKeys, enabled = state.canRedo) { state.redo() }
             VerticalDivider(Modifier.height(24.dp).padding(horizontal = 6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 ViewMode.entries.forEachIndexed { i, mode ->
@@ -159,11 +159,11 @@ private fun TopBar(state: AppState, project: Project?, image: StagedImage?) {
         }
         Spacer(Modifier.weight(1f))
         if (project != null || image != null) {
-            ToolButton(Icons.ZoomOut, "Zoom out", "Ctrl+−") { state.canvas.zoomBy(1 / 1.25f) }
+            ToolButton(Icons.ZoomOut, "Zoom out", "$primaryKey+−") { state.canvas.zoomBy(1 / 1.25f) }
             Text("${state.canvas.percent}%", style = Mono, modifier = Modifier.width(46.dp).semantics { contentDescription = "Zoom" })
-            ToolButton(Icons.ZoomIn, "Zoom in", "Ctrl+=") { state.canvas.zoomBy(1.25f) }
-            ToolButton(Icons.Fit, "Fit to view", "Ctrl+0", selected = state.canvas.fitted) { state.canvas.fit() }
-            ToolButton(Icons.Actual, "Actual pixels (100%)", "Ctrl+1") { state.canvas.actualSize() }
+            ToolButton(Icons.ZoomIn, "Zoom in", "$primaryKey+=") { state.canvas.zoomBy(1.25f) }
+            ToolButton(Icons.Fit, "Fit to view", "$primaryKey+0", selected = state.canvas.fitted) { state.canvas.fit() }
+            ToolButton(Icons.Actual, "Actual pixels (100%)", "$primaryKey+1") { state.canvas.actualSize() }
         }
         Spacer(Modifier.width(4.dp))
         ToolButton(Icons.Keyboard, "Keyboard shortcuts", "F1") { state.dialog = UiDialog.Shortcuts }

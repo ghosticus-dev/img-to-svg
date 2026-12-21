@@ -13,10 +13,9 @@ import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 
-/** File choices the app asks for. The real implementation uses native Windows dialogs; tests supply their own. */
+/** File choices the app asks for. The real implementation uses native dialogs; tests supply their own. */
 interface DesktopDialogs {
     /** An image to import, or null when canceled. */
     fun openImage(startDir: Path?): Path?
@@ -28,16 +27,19 @@ interface DesktopDialogs {
     fun saveFolder(startDir: Path?, suggestedName: String): Path?
 }
 
-/** Native file dialogs through AWT's FileDialog, which uses the Windows common item dialogs. */
+/** Native file dialogs through AWT's FileDialog. */
 class NativeDialogs(private val owner: () -> Frame?) : DesktopDialogs {
     private fun show(title: String, mode: Int, dir: Path?, file: String?): Path? {
         val dialog = FileDialog(owner(), title, mode)
         dir?.takeIf { Files.isDirectory(it) }?.let { dialog.directory = it.toString() }
-        if (file != null) dialog.file = file
-        dialog.isVisible = true
-        val chosenDir = dialog.directory ?: return null
-        val chosenFile = dialog.file ?: return null
-        return Paths.get(chosenDir, chosenFile)
+        // Windows accepts semicolon-separated wildcards. Cocoa treats them as a literal name.
+        if (mode == FileDialog.SAVE || !isMac) dialog.file = file
+        return try {
+            dialog.isVisible = true
+            dialog.files.firstOrNull()?.toPath()
+        } finally {
+            dialog.dispose()
+        }
     }
 
     override fun openImage(startDir: Path?) =

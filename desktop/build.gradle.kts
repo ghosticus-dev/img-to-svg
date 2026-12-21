@@ -16,9 +16,7 @@ kotlin {
 
 dependencies {
     implementation(project(":core"))
-    // Windows x64 is the supported desktop target; naming it (rather than "current OS") keeps
-    // the packaged Skia runtime the same whichever machine builds it.
-    implementation(compose.desktop.windows_x64)
+    implementation(compose.desktop.currentOs)
     implementation(compose.material3)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.8.1")
 
@@ -35,13 +33,16 @@ tasks.test {
     systemProperty("java.awt.headless", "true")
 }
 
+val macHost = System.getProperty("os.name").startsWith("Mac")
+val iconPath = if (macHost) "icon/Img-to-SVG.icns" else "icon/Img-to-SVG.ico"
+
 compose.desktop {
     application {
         mainClass = "dev.ghosticus.vectorlayers.desktop.MainKt"
         jvmArgs += listOf("-Dfile.encoding=UTF-8", "-Xss4m")
         nativeDistributions {
             // Only the application image (createDistributable) is used; no installer is produced.
-            targetFormats(TargetFormat.Msi)
+            targetFormats(if (macHost) TargetFormat.Dmg else TargetFormat.Msi)
             packageName = "Img-to-SVG"
             packageVersion = appVersion
             description = "Img-to-SVG: layered vector artwork from flat-color illustrations"
@@ -51,7 +52,14 @@ compose.desktop {
             // through java.desktop) plus jdk.accessibility, the Java Access Bridge that Compose uses to
             // expose the UI to Windows screen readers. java.instrument (the coroutines debug agent) is
             // deliberately left out.
-            modules("java.desktop", "java.xml", "jdk.unsupported", "jdk.accessibility")
+            modules("java.desktop", "java.xml", "jdk.unsupported")
+            if (!macHost) modules("jdk.accessibility")
+            macOS {
+                bundleID = "dev.ghosticus.imgtosvg"
+                // jpackage requires a positive first component on macOS.
+                packageVersion = "1.0.3"
+                iconFile.set(layout.buildDirectory.file("icon/Img-to-SVG.icns"))
+            }
             windows {
                 iconFile.set(layout.buildDirectory.file("icon/Img-to-SVG.ico"))
                 console = false
@@ -67,8 +75,8 @@ compose.desktop {
 // ---- Portable distribution -------------------------------------------------------------
 
 /** Renders the executable icon from the logo paths in the app (see IconFile), so no binary is stored. */
-val windowsIcon by tasks.registering(JavaExec::class) {
-    val output = layout.buildDirectory.file("icon/Img-to-SVG.ico")
+val desktopIcon by tasks.registering(JavaExec::class) {
+    val output = layout.buildDirectory.file(iconPath)
     dependsOn("testClasses")
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("dev.ghosticus.vectorlayers.desktop.IconFile")
@@ -77,7 +85,7 @@ val windowsIcon by tasks.registering(JavaExec::class) {
     outputs.file(output)
 }
 tasks.configureEach {
-    if (name == "createDistributable" || (name.startsWith("package") && name != "packageTests")) dependsOn(windowsIcon)
+    if (name == "createDistributable" || (name.startsWith("package") && name != "packageTests")) dependsOn(desktopIcon)
 }
 
 /**
@@ -152,7 +160,14 @@ val thirdPartyNotices by tasks.registering {
 }
 
 /** Builds build/dist/Img-to-SVG-Windows-x64.zip: the jpackage application image plus notices. */
-val portableZip by tasks.registering(Zip::class) {
+if (macHost) {
+    tasks.register<Exec>("portableZip") {
+        group = "distribution"
+        dependsOn("createDistributable", thirdPartyNotices)
+        workingDir(rootDir)
+        commandLine("bash", "scripts/package-macos.sh")
+    }
+} else tasks.register<Zip>("portableZip") {
     group = "distribution"
     description = "Packages the standalone Windows x64 application image as a portable ZIP."
     dependsOn("createDistributable")
