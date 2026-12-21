@@ -6,6 +6,8 @@ import dev.ghosticus.vectorlayers.core.Layer
 import dev.ghosticus.vectorlayers.core.Mask
 import dev.ghosticus.vectorlayers.core.Snapshot
 import dev.ghosticus.vectorlayers.core.Svg
+import dev.ghosticus.vectorlayers.core.edit.GeometryValidator
+import dev.ghosticus.vectorlayers.core.model.RasterSize
 
 data class ExportRequest(
     val format: VectorFormat,
@@ -74,6 +76,13 @@ object ProjectExport {
             else -> "No visible layers to export"
         })
         chosen.firstOrNull { it.rings.isEmpty() }?.let { throw ExportException("“${it.name}” has no geometry") }
+        val rasterSize = RasterSize(project.source.width, project.source.height)
+        for (layer in chosen) {
+            val report = GeometryValidator.validateLayer(layer, rasterSize)
+            if (!report.isValid) {
+                throw ExportException("Cannot export “${layer.name}”: ${report.errors.first().message}")
+            }
+        }
         if (request.singlePass && request.format == VectorFormat.DXF && chosen.size > 1 && chosen.any { it.isBacking })
             throw ExportException("Single-pass DXF merges shared cuts and cannot separate stacked materials. " +
                 "Use layered DXF or export the base separately.")

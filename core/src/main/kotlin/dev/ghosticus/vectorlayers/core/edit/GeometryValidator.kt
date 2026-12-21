@@ -1,5 +1,6 @@
 package dev.ghosticus.vectorlayers.core.edit
 
+import dev.ghosticus.vectorlayers.core.LayerKind
 import dev.ghosticus.vectorlayers.core.LayerMode
 import dev.ghosticus.vectorlayers.core.Ring
 import dev.ghosticus.vectorlayers.core.Vec
@@ -18,10 +19,13 @@ enum class IssueCode {
     OPEN_CONTOUR,
     DISCONTINUOUS_SEGMENT,
     SELF_INTERSECTION,
+    SELF_TOUCHING,
+    CONTOUR_INTERSECTION,
     DEGENERATE_CONTOUR,
     NON_FINITE_COORDINATE,
     INVALID_HOLE_CONTAINMENT,
     BROKEN_HIERARCHY,
+    INVALID_BACKING,
     OUT_OF_BOUNDS,
     SHARED_BOUNDARY_GAP,
     OVERLAY_EXCEEDS_BACKING
@@ -48,22 +52,30 @@ data class ValidationReport(val issues: List<ValidationIssue>) {
 /**
  * Validates vector geometry before committing edits and before export.
  *
- * Documented tolerances:
- * - Continuity tolerance: `1e-3 px` between segment end and next segment start.
- * - Minimum contour area: `1e-3 px²` (below this is reported as degenerate).
- * - Flattening tolerance for self-intersection checking: `0.15 px` default (bounded in `0.001..1.0`).
- * - Control-handle margin: `max(width, height)` outside `[0, width] × [0, height]` (matches `ProjectCodec`).
- * - Backing containment tolerance: `0.75 px` (sampled overlay vertices outside backing emit a warning).
+ * Documented numerical tolerances:
+ * - Segment continuity / closure: `1e-3 px`
+ * - Zero-length segment threshold: `1e-6 px`
+ * - Minimum contour area: `1e-3 px²`
+ * - Self-intersection / contour-intersection flattening: `0.15 px` default (bounded in `0.001..1.0`)
+ * - Self-touching / collinear overlap epsilon: `1e-4 px`
+ * - Hole containment boundary tolerance: `0.05 px` (checked on every sampled vertex and edge midpoint)
+ * - Control-handle bounds margin: `max(width, height)` outside `[0, width] × [0, height]`
+ * - Shared-boundary correspondence tolerance: `0.05 px`
+ * - Backing containment warning tolerance: `0.75 px`
  */
 object GeometryValidator {
     const val CONTINUITY_TOLERANCE = 1e-3
+    const val MIN_SEGMENT_LENGTH = 1e-6
     const val MIN_AREA = 1e-3
     const val DEFAULT_FLATNESS = 0.15
+    const val TOUCH_TOLERANCE = 1e-4
+    const val CONTAINMENT_TOLERANCE = 0.05
+    const val SHARED_BOUNDARY_TOLERANCE = 0.05
     const val BACKING_TOLERANCE_PX = 0.75
     private const val EPS = 1e-7
 
     fun validateLayer(layer: EditableLayer, size: RasterSize, flatness: Double = DEFAULT_FLATNESS): ValidationReport =
-        ValidationReport(validateRings(layer.id, layer.name, layer.rings, size, flatness))
+        ValidationReport(validateRings(layer.id, layer.name, layer.rings, size, flatness, isBacking = layer.kind == LayerKind.BACKING))
 
     fun validateState(
         state: EditState,
@@ -74,7 +86,7 @@ object GeometryValidator {
     ): ValidationReport {
         val issues = mutableListOf<ValidationIssue>()
         for (layer in state.layers) {
-            issues.addAll(validateRings(layer.id, layer.name, layer.rings, size, flatness))
+            issues.addAll(validateRings(layer.id, layer.name, layer.rings, size, flatness, isBacking = layer.isBacking))
         }
         if (checkBackingContainment && layerMode == LayerMode.STACKED && state.backing != null) {
             issues.addAll(checkOverlaysWithinBacking(state, size, BACKING_TOLERANCE_PX, flatness))
@@ -82,19 +94,26 @@ object GeometryValidator {
         return ValidationReport(issues)
     }
 
-    /** Validates a single ring list for geometric and structural integrity. */
+    /**
+     * Validates a single ring list for geometric, topological, and (when [isBacking] is true)
+     * exterior-only backing integrity.
+     */
     fun validateRings(
         layerId: String?,
         layerName: String,
         rings: List<Ring>,
         size: RasterSize,
-        flatness: Double = DEFAULT_FLATNESS
+        flatness: Double = DEFAULT_FLATNESS,
+        isBacking: Boolean = false
     ): List<ValidationIssue> {
         val issues = mutableListOf<ValidationIssue>()
         val w = size.width.toDouble()
         val h = size.height.toDouble()
         val margin = max(w, h)
         val sampledPolys = ArrayList<List<Vec>>(rings.size)
+        val polyBounds = ArrayList<Bounds>(rings.size)
+        val polyAreas = DoubleArray(rings.size)
+        val ringValid = BooleanArray(rings.size)
 
         for (i in rings.indices) {
             val ring = rings[i]
@@ -105,10 +124,19 @@ object GeometryValidator {
                     "“$layerName” contour ${i + 1} has fewer than 3 anchors."
                 ))
                 sampledPolys.add(emptyList())
+                polyBounds.add(Bounds(0.0, 0.0, 0.0, 0.0))
                 continue
             }
 
-            // Finite coordinates & bounds.
+            // Backing layers must remain strictly exterior-only (no holes, no nested contours).
+            if (isBacking && (ring.hole || ring.parent != null)) {
+                issues.add(ValidationIssue(
+                    IssueSeverity.ERROR, IssueCode.INVALID_BACKING, layerId, i,
+                    "Base silhouette “$layerName” must stay exterior-only without holes or nested contours."
+                ))
+            }
+
+            // Finite coordinates, non-zero segment lengths, and project bounds.
             var hasBadCoord = false
             for (s in segs) {
                 val pts = listOfNotNull(s.a, s.b, s.c1, s.c2)
@@ -131,9 +159,18 @@ object GeometryValidator {
                     }
                 }
                 if (hasBadCoord) break
+                if ((s.b - s.a).length() < MIN_SEGMENT_LENGTH) {
+                    issues.add(ValidationIssue(
+                        IssueSeverity.ERROR, IssueCode.DEGENERATE_CONTOUR, layerId, i,
+                        "“$layerName” contour ${i + 1} contains a zero-length segment."
+                    ))
+                    hasBadCoord = true
+                    break
+                }
             }
             if (hasBadCoord) {
                 sampledPolys.add(emptyList())
+                polyBounds.add(Bounds(0.0, 0.0, 0.0, 0.0))
                 continue
             }
 
@@ -155,13 +192,17 @@ object GeometryValidator {
             }
             if (discontinuous) {
                 sampledPolys.add(emptyList())
+                polyBounds.add(Bounds(0.0, 0.0, 0.0, 0.0))
                 continue
             }
 
-            // Sample polygon for area, hierarchy, and self-intersection checks.
-            val poly = ring.samplePoints(flatness)
+            // Sample polygon for area, hierarchy, and intersection checks.
+            val poly = deduplicateConsecutive(ring.samplePoints(flatness))
             sampledPolys.add(poly)
-            if (poly.size < 3 || abs(signedArea(poly)) < MIN_AREA) {
+            polyBounds.add(Bounds.of(poly))
+            val area = if (poly.size < 3) 0.0 else abs(signedArea(poly))
+            polyAreas[i] = area
+            if (poly.size < 3 || area < MIN_AREA) {
                 issues.add(ValidationIssue(
                     IssueSeverity.ERROR, IssueCode.DEGENERATE_CONTOUR, layerId, i,
                     "“$layerName” contour ${i + 1} has zero or degenerate area."
@@ -169,7 +210,7 @@ object GeometryValidator {
                 continue
             }
 
-            // Hierarchy checks.
+            // Hierarchy structural checks.
             val p = ring.parent
             if (ring.hole && p == null) {
                 issues.add(ValidationIssue(
@@ -186,18 +227,35 @@ object GeometryValidator {
                     IssueSeverity.ERROR, IssueCode.BROKEN_HIERARCHY, layerId, i,
                     "“$layerName” contour ${i + 1} has a cyclic contour hierarchy."
                 ))
+            } else if (p != null && rings[p].hole == ring.hole) {
+                issues.add(ValidationIssue(
+                    IssueSeverity.ERROR, IssueCode.BROKEN_HIERARCHY, layerId, i,
+                    "“$layerName” contour ${i + 1} has an invalid nested parent role."
+                ))
             }
 
-            // Self-intersection check.
-            if (hasSelfIntersection(poly, size)) {
+            // Single-ring self-intersection and self-touching / overlapping segment check.
+            val selfDefect = checkRingSelfIntersections(poly, size)
+            if (selfDefect != null) {
                 issues.add(ValidationIssue(
-                    IssueSeverity.ERROR, IssueCode.SELF_INTERSECTION, layerId, i,
-                    "“$layerName” contour ${i + 1} intersects itself."
+                    IssueSeverity.ERROR,
+                    selfDefect,
+                    layerId,
+                    i,
+                    if (selfDefect == IssueCode.SELF_TOUCHING)
+                        "“$layerName” contour ${i + 1} touches or overlaps itself."
+                    else
+                        "“$layerName” contour ${i + 1} intersects itself."
                 ))
+            } else {
+                ringValid[i] = true
             }
         }
 
-        // Hole containment check (verify each hole's vertices lie inside or on its parent).
+        // Cross-contour intersection and overlap checks within the same layer.
+        issues.addAll(checkIntraLayerIntersections(layerId, layerName, rings, sampledPolys, polyBounds, ringValid, size, isBacking))
+
+        // Full hole & nested contour containment checks (every sampled vertex and edge midpoint).
         for (i in rings.indices) {
             val ring = rings[i]
             val pIdx = ring.parent ?: continue
@@ -205,15 +263,45 @@ object GeometryValidator {
             val childPoly = sampledPolys[i]
             val parentPoly = sampledPolys[pIdx]
             if (childPoly.size < 3 || parentPoly.size < 3) continue
-            val parentBounds = Bounds.of(parentPoly)
-            val testPt = childPoly.first()
-            if (!parentBounds.contains(testPt, 0.5) || !pointInPolygon(testPt, parentPoly)) {
+            if (polyAreas[pIdx] <= polyAreas[i] + MIN_AREA) {
                 issues.add(ValidationIssue(
                     IssueSeverity.ERROR, IssueCode.INVALID_HOLE_CONTAINMENT, layerId, i,
-                    "“$layerName” contour ${i + 1} is outside its enclosing contour."
+                    "“$layerName” contour ${i + 1} is not smaller than its enclosing contour."
+                ))
+                continue
+            }
+            if (!isPolygonContainedIn(childPoly, parentPoly, polyBounds[pIdx], CONTAINMENT_TOLERANCE)) {
+                issues.add(ValidationIssue(
+                    IssueSeverity.ERROR, IssueCode.INVALID_HOLE_CONTAINMENT, layerId, i,
+                    "“$layerName” contour ${i + 1} extends outside its enclosing contour."
                 ))
             }
         }
+
+        // Sibling overlap check: distinct shapes sharing the same parent must not contain each other.
+        for (i in rings.indices) {
+            if (!ringValid[i]) continue
+            val ri = rings[i]
+            val pi = sampledPolys[i]
+            for (j in i + 1 until rings.size) {
+                if (!ringValid[j]) continue
+                val rj = rings[j]
+                if (ri.parent != rj.parent) continue
+                if (!polyBounds[i].intersects(polyBounds[j])) continue
+                val pj = sampledPolys[j]
+                val overlap = pointStrictlyInside(pi.first(), pj, TOUCH_TOLERANCE) ||
+                    pointStrictlyInside(pj.first(), pi, TOUCH_TOLERANCE)
+                if (overlap) {
+                    val code = if (isBacking) IssueCode.INVALID_BACKING else IssueCode.CONTOUR_INTERSECTION
+                    val msg = if (isBacking)
+                        "Base silhouette “$layerName” contains overlapping exterior components."
+                    else
+                        "“$layerName” contours ${i + 1} and ${j + 1} overlap."
+                    issues.add(ValidationIssue(IssueSeverity.ERROR, code, layerId, j, msg))
+                }
+            }
+        }
+
         return issues
     }
 
@@ -237,7 +325,6 @@ object GeometryValidator {
             for (k in backingPolys.indices) {
                 if (backingBounds[k].contains(p, tolerancePx) && pointInPolygon(p, backingPolys[k])) return true
             }
-            // Allow points within tolerancePx of any backing edge.
             for (ring in backing.rings) {
                 if (ring.hole) continue
                 for (s in ring.toSegments()) {
@@ -276,6 +363,63 @@ object GeometryValidator {
         return warnings
     }
 
+    /**
+     * Detects newly introduced gaps or unintended drift along previously shared boundaries
+     * between different color layers in [LayerMode.SEPARATED].
+     */
+    fun checkSharedBoundaryDrift(
+        before: EditState,
+        after: EditState,
+        editedLayerId: String,
+        tolerancePx: Double = SHARED_BOUNDARY_TOLERANCE
+    ): List<ValidationIssue> {
+        val beforeEdited = before.layer(editedLayerId) ?: return emptyList()
+        val afterEdited = after.layer(editedLayerId) ?: return emptyList()
+        val beforeAnchors = beforeEdited.rings.flatMap { it.toSegments().map { s -> s.a } }
+        val afterAnchors = afterEdited.rings.flatMap { it.toSegments().map { s -> s.a } }
+        if (beforeAnchors.isEmpty()) return emptyList()
+
+        val warnings = mutableListOf<ValidationIssue>()
+        for (otherBefore in before.layers) {
+            if (otherBefore.id == editedLayerId || otherBefore.isBacking) continue
+            val otherAfter = after.layer(otherBefore.id) ?: continue
+            val otherBeforeAnchors = otherBefore.rings.flatMap { it.toSegments().map { s -> s.a } }
+            val otherAfterAnchors = otherAfter.rings.flatMap { it.toSegments().map { s -> s.a } }
+            // Find coordinates that were shared before the edit.
+            val sharedBefore = otherBeforeAnchors.filter { ob -> beforeAnchors.any { (it - ob).length() <= tolerancePx } }
+            if (sharedBefore.isEmpty()) continue
+            val brokenCount = sharedBefore.count { sb ->
+                val stillInOther = otherAfterAnchors.any { (it - sb).length() <= tolerancePx }
+                val stillInEdited = afterAnchors.any { (it - sb).length() <= tolerancePx }
+                stillInOther != stillInEdited
+            }
+            if (brokenCount > 0) {
+                warnings.add(ValidationIssue(
+                    IssueSeverity.WARNING,
+                    IssueCode.SHARED_BOUNDARY_GAP,
+                    otherBefore.id,
+                    null,
+                    "Shared boundary between “${beforeEdited.name}” and “${otherBefore.name}” shifted ($brokenCount anchor${if (brokenCount == 1) "" else "s"})."
+                ))
+            }
+        }
+        return warnings
+    }
+
+    // ---- Internal geometric predicates ----
+
+    private fun deduplicateConsecutive(pts: List<Vec>): List<Vec> {
+        if (pts.size < 2) return pts
+        val out = ArrayList<Vec>(pts.size)
+        for (p in pts) {
+            if (out.isEmpty() || (out.last() - p).length() > MIN_SEGMENT_LENGTH) out.add(p)
+        }
+        while (out.size > 1 && (out.last() - out.first()).length() <= MIN_SEGMENT_LENGTH) {
+            out.removeAt(out.lastIndex)
+        }
+        return out
+    }
+
     private fun hasParentCycle(rings: List<Ring>, start: Int): Boolean {
         val seen = HashSet<Int>()
         var cur: Int? = start
@@ -287,12 +431,79 @@ object GeometryValidator {
         return false
     }
 
-    private fun hasSelfIntersection(poly: List<Vec>, size: RasterSize): Boolean {
+    private fun isPolygonContainedIn(
+        child: List<Vec>,
+        parent: List<Vec>,
+        parentBounds: Bounds,
+        tolerance: Double
+    ): Boolean {
+        val n = child.size
+        for (k in 0 until n) {
+            val v = child[k]
+            if (!pointInsideOrOnBoundary(v, parent, parentBounds, tolerance)) return false
+            val mid = (v + child[(k + 1) % n]) * 0.5
+            if (!pointInsideOrOnBoundary(mid, parent, parentBounds, tolerance)) return false
+        }
+        return true
+    }
+
+    private fun pointInsideOrOnBoundary(p: Vec, poly: List<Vec>, bounds: Bounds, tolerance: Double): Boolean {
+        if (!bounds.contains(p, tolerance)) return false
+        if (pointInPolygon(p, poly)) return true
+        return distanceToPolygonBoundary(p, poly) <= tolerance
+    }
+
+    private fun pointStrictlyInside(p: Vec, poly: List<Vec>, tolerance: Double): Boolean {
+        if (!pointInPolygon(p, poly)) return false
+        return distanceToPolygonBoundary(p, poly) > tolerance
+    }
+
+    private fun distanceToPolygonBoundary(p: Vec, poly: List<Vec>): Double {
+        var best = Double.POSITIVE_INFINITY
         val n = poly.size
-        if (n < 4) return false
+        for (i in 0 until n) {
+            val d = pointToSegmentDistance(p, poly[i], poly[(i + 1) % n])
+            if (d < best) best = d
+        }
+        return best
+    }
+
+    private fun pointToSegmentDistance(p: Vec, a: Vec, b: Vec): Double {
+        val ab = b - a
+        val lenSq = ab.dot(ab)
+        if (lenSq <= 1e-12) return (p - a).length()
+        val t = ((p - a).dot(ab) / lenSq).coerceIn(0.0, 1.0)
+        return (p - (a + ab * t)).length()
+    }
+
+    /**
+     * Checks a single contour for:
+     * - Proper self-intersections (`SELF_INTERSECTION`)
+     * - Collinear overlapping segments (`SELF_TOUCHING`)
+     * - Non-adjacent vertices coinciding or touching a non-adjacent edge (`SELF_TOUCHING`)
+     */
+    private fun checkRingSelfIntersections(poly: List<Vec>, size: RasterSize): IssueCode? {
+        val n = poly.size
+        if (n < 4) return null
         val cellSize = max(8.0, max(size.width, size.height) / 48.0)
         val grid = HashMap<Long, MutableList<Int>>()
         fun cellKey(cx: Int, cy: Int): Long = (cx.toLong() shl 32) or (cy.toLong() and 0xffffffffL)
+
+        // Check duplicate / near-coincident non-adjacent vertices.
+        val vertexGrid = HashMap<Long, MutableList<Int>>()
+        for (i in 0 until n) {
+            val p = poly[i]
+            val vx = floor(p.x / 2.0).toInt()
+            val vy = floor(p.y / 2.0).toInt()
+            for (dy in -1..1) for (dx in -1..1) {
+                val bucket = vertexGrid[cellKey(vx + dx, vy + dy)] ?: continue
+                for (j in bucket) {
+                    if (j == i || (j + 1) % n == i || (i + 1) % n == j) continue
+                    if ((p - poly[j]).length() <= TOUCH_TOLERANCE) return IssueCode.SELF_TOUCHING
+                }
+            }
+            vertexGrid.getOrPut(cellKey(vx, vy)) { mutableListOf() }.add(i)
+        }
 
         for (i in 0 until n) {
             val a = poly[i]
@@ -304,22 +515,130 @@ object GeometryValidator {
             for (cy in y0..y1) for (cx in x0..x1) {
                 val cell = grid.getOrPut(cellKey(cx, cy)) { mutableListOf() }
                 for (j in cell) {
-                    if (j == i || (j + 1) % n == i || (i + 1) % n == j) continue
+                    if (j == i) continue
                     val c = poly[j]
                     val d = poly[(j + 1) % n]
-                    if (segmentsProperlyIntersect(a, b, c, d)) return true
+                    val adjacent = (j + 1) % n == i || (i + 1) % n == j
+                    if (adjacent) {
+                        if (adjacentSegmentsOverlap(a, b, c, d)) return IssueCode.SELF_TOUCHING
+                        continue
+                    }
+                    if (segmentsProperlyIntersect(a, b, c, d)) return IssueCode.SELF_INTERSECTION
+                    if (segmentsCollinearOverlap(a, b, c, d)) return IssueCode.SELF_TOUCHING
+                    if (pointToSegmentDistance(a, c, d) <= TOUCH_TOLERANCE ||
+                        pointToSegmentDistance(b, c, d) <= TOUCH_TOLERANCE ||
+                        pointToSegmentDistance(c, a, b) <= TOUCH_TOLERANCE ||
+                        pointToSegmentDistance(d, a, b) <= TOUCH_TOLERANCE
+                    ) return IssueCode.SELF_TOUCHING
                 }
                 cell.add(i)
             }
         }
-        return false
+        return null
+    }
+
+    private fun checkIntraLayerIntersections(
+        layerId: String?,
+        layerName: String,
+        rings: List<Ring>,
+        polys: List<List<Vec>>,
+        bounds: List<Bounds>,
+        valid: BooleanArray,
+        size: RasterSize,
+        isBacking: Boolean
+    ): List<ValidationIssue> {
+        if (rings.size < 2) return emptyList()
+        val issues = mutableListOf<ValidationIssue>()
+        val cellSize = max(8.0, max(size.width, size.height) / 48.0)
+        fun cellKey(cx: Int, cy: Int): Long = (cx.toLong() shl 32) or (cy.toLong() and 0xffffffffL)
+
+        data class EdgeRef(val ringIndex: Int, val a: Vec, val b: Vec)
+        val grid = HashMap<Long, MutableList<EdgeRef>>()
+        val reportedPairs = HashSet<Long>()
+
+        for (ri in rings.indices) {
+            if (!valid[ri]) continue
+            val poly = polys[ri]
+            val n = poly.size
+            for (ei in 0 until n) {
+                val a = poly[ei]
+                val b = poly[(ei + 1) % n]
+                val ref = EdgeRef(ri, a, b)
+                val x0 = floor(min(a.x, b.x) / cellSize).toInt()
+                val x1 = floor(max(a.x, b.x) / cellSize).toInt()
+                val y0 = floor(min(a.y, b.y) / cellSize).toInt()
+                val y1 = floor(max(a.y, b.y) / cellSize).toInt()
+                for (cy in y0..y1) for (cx in x0..x1) {
+                    val cell = grid.getOrPut(cellKey(cx, cy)) { mutableListOf() }
+                    for (other in cell) {
+                        if (other.ringIndex == ri) continue
+                        val lo = min(ri, other.ringIndex)
+                        val hi = max(ri, other.ringIndex)
+                        val pairKey = (lo.toLong() shl 32) or hi.toLong()
+                        if (pairKey in reportedPairs) continue
+                        if (!bounds[lo].intersects(bounds[hi], TOUCH_TOLERANCE)) continue
+                        val hits = segmentsProperlyIntersect(a, b, other.a, other.b) ||
+                            segmentsCollinearOverlap(a, b, other.a, other.b)
+                        if (hits) {
+                            reportedPairs.add(pairKey)
+                            val isHoleCrossingParent = rings[lo].parent == hi || rings[hi].parent == lo
+                            val code = when {
+                                isBacking -> IssueCode.INVALID_BACKING
+                                isHoleCrossingParent -> IssueCode.INVALID_HOLE_CONTAINMENT
+                                else -> IssueCode.CONTOUR_INTERSECTION
+                            }
+                            val msg = when (code) {
+                                IssueCode.INVALID_BACKING -> "Base silhouette “$layerName” has intersecting exterior contours."
+                                IssueCode.INVALID_HOLE_CONTAINMENT -> "“$layerName” hole contour crosses its enclosing boundary."
+                                else -> "“$layerName” contours ${lo + 1} and ${hi + 1} intersect or overlap."
+                            }
+                            issues.add(ValidationIssue(IssueSeverity.ERROR, code, layerId, hi, msg))
+                        }
+                    }
+                    cell.add(ref)
+                }
+            }
+        }
+        return issues
+    }
+
+    private fun adjacentSegmentsOverlap(a: Vec, b: Vec, c: Vec, d: Vec): Boolean {
+        // Adjacent segments share one endpoint; they overlap if they fold back 180 degrees onto each other.
+        val (shared, u, v) = when {
+            (b - c).length() <= TOUCH_TOLERANCE -> Triple(b, a - b, d - c)
+            (d - a).length() <= TOUCH_TOLERANCE -> Triple(a, b - a, c - d)
+            else -> return false
+        }
+        val lu = u.length()
+        val lv = v.length()
+        if (lu < MIN_SEGMENT_LENGTH || lv < MIN_SEGMENT_LENGTH) return true
+        val cosAngle = u.dot(v) / (lu * lv)
+        return cosAngle > 1.0 - 1e-6 && (shared - shared).length() == 0.0
+    }
+
+    private fun segmentsCollinearOverlap(a: Vec, b: Vec, c: Vec, d: Vec): Boolean {
+        if (max(a.x, b.x) + TOUCH_TOLERANCE < min(c.x, d.x) || max(c.x, d.x) + TOUCH_TOLERANCE < min(a.x, b.x) ||
+            max(a.y, b.y) + TOUCH_TOLERANCE < min(c.y, d.y) || max(c.y, d.y) + TOUCH_TOLERANCE < min(a.y, b.y)
+        ) return false
+        val ab = b - a
+        val lenSq = ab.dot(ab)
+        if (lenSq <= 1e-12) return false
+        val len = kotlin.math.sqrt(lenSq)
+        if (abs(ab.cross(c - a)) / len > TOUCH_TOLERANCE || abs(ab.cross(d - a)) / len > TOUCH_TOLERANCE) return false
+        val tc = (c - a).dot(ab) / lenSq
+        val td = (d - a).dot(ab) / lenSq
+        val lo = max(0.0, min(tc, td))
+        val hi = min(1.0, max(tc, td))
+        return (hi - lo) * len > TOUCH_TOLERANCE
     }
 
     private fun segmentsProperlyIntersect(a: Vec, b: Vec, c: Vec, d: Vec): Boolean {
         if (max(a.x, b.x) + EPS < min(c.x, d.x) || max(c.x, d.x) + EPS < min(a.x, b.x) ||
             max(a.y, b.y) + EPS < min(c.y, d.y) || max(c.y, d.y) + EPS < min(a.y, b.y)
         ) return false
-        if (a == c || a == d || b == c || b == d) return false
+        if ((a - c).length() <= TOUCH_TOLERANCE || (a - d).length() <= TOUCH_TOLERANCE ||
+            (b - c).length() <= TOUCH_TOLERANCE || (b - d).length() <= TOUCH_TOLERANCE
+        ) return false
         val ab = b - a
         val cd = d - c
         val d1 = ab.cross(c - a)

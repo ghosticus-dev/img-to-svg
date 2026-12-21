@@ -43,9 +43,12 @@ object GeometryCommands {
             return GeometryCommandResult.Rejected(report.errors.first().message, report.errors)
         }
         val nextState = EditState(state.layers.map { if (it.id == layerId) updatedLayer else it })
-        val warnings = if (layerMode == LayerMode.STACKED && state.backing != null) {
-            GeometryValidator.checkOverlaysWithinBacking(nextState, size)
-        } else emptyList()
+        val warnings = mutableListOf<ValidationIssue>()
+        if (layerMode == LayerMode.STACKED && state.backing != null) {
+            warnings.addAll(GeometryValidator.checkOverlaysWithinBacking(nextState, size))
+        } else if (layerMode == LayerMode.SEPARATED) {
+            warnings.addAll(GeometryValidator.checkSharedBoundaryDrift(state, nextState, layerId))
+        }
         return GeometryCommandResult.Ready(LayerEdit.ReplaceRings(layerId, newRings), warnings)
     }
 
@@ -131,6 +134,9 @@ object GeometryCommands {
         checkUnlocked(state, toLayerId)?.let { return GeometryCommandResult.Rejected(it) }
         val from = state.layer(fromLayerId)!!
         val to = state.layer(toLayerId)!!
+        if (to.isBacking) {
+            return GeometryCommandResult.Rejected("Cannot move shapes into the base silhouette. Use Regenerate Base to update the backing.")
+        }
         val validRoots = shapeRoots.filter { it in from.rings.indices && !from.rings[it].hole }
         if (validRoots.isEmpty()) return GeometryCommandResult.Rejected("No shapes selected.")
 
@@ -214,6 +220,9 @@ object GeometryCommands {
         if (shapeRoots.size < 2) return GeometryCommandResult.Rejected("Select at least 2 shapes to union.")
         val layer = state.layer(layerId)!!
         val next = BooleanOps.unionShapes(layer.rings, shapeRoots, size)
+        if (layer.isBacking && next.any { it.hole || it.parent != null }) {
+            return GeometryCommandResult.Rejected("Unioning these contours on the base silhouette would enclose an internal hole.")
+        }
         return finalizeSingleLayer(state, layerId, next, size, layerMode)
     }
 
@@ -230,6 +239,9 @@ object GeometryCommands {
         if (clipRoots.isEmpty()) return GeometryCommandResult.Rejected("Select a shape to subtract.")
         val layer = state.layer(layerId)!!
         val next = BooleanOps.subtractShapes(layer.rings, subjectRoot, clipRoots, size)
+        if (layer.isBacking && next.any { it.hole || it.parent != null }) {
+            return GeometryCommandResult.Rejected("Subtracting on the base silhouette cannot create internal holes or nested contours.")
+        }
         return finalizeSingleLayer(state, layerId, next, size, layerMode)
     }
 
@@ -288,9 +300,20 @@ object GeometryCommands {
         val targetCoords = anchors.mapNotNull { ref ->
             sourceLayer.rings.getOrNull(ref.ringIndex)?.toSegments()?.getOrNull(ref.anchorIndex)?.a
         }
-        val tol = 0.05
+        val tol = GeometryValidator.SHARED_BOUNDARY_TOLERANCE
+        // Reject rather than silently breaking a shared boundary when an adjacent layer is locked.
+        for (layer in state.layers) {
+            if (layer.id == layerId || !layer.locked) continue
+            val sharesAnchor = layer.rings.any { ring ->
+                ring.toSegments().any { seg -> targetCoords.any { (seg.a - it).length() <= tol } }
+            }
+            if (sharesAnchor) {
+                return GeometryCommandResult.Rejected(
+                    "Cannot move linked boundary: adjacent layer “${layer.name}” is locked. Unlock it or disable Link boundaries for an independent edit."
+                )
+            }
+        }
         val updatedLayers = state.layers.map { layer ->
-            if (layer.locked) return@map layer
             val matchedByRing = HashMap<Int, MutableSet<Int>>()
             layer.rings.forEachIndexed { ri, ring ->
                 ring.toSegments().forEachIndexed { ai, seg ->

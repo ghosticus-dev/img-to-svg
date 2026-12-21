@@ -77,7 +77,7 @@ Bare `Settings()` keeps the legacy Separated behavior for existing callers. Each
 
 See [SETUP.md](SETUP.md) for the pinned Windows toolchain. `.\scripts\build.ps1` runs these:
 
-- 82 core tests covering the engine, presets, stacked layers, geometry editing, Bézier subdivision, boolean operations, validation, backing protection, project format, storage recovery, edits, exports, image-file integrity, the shared workflow and the platform boundary.
+- 90 core tests covering the engine, presets, stacked layers, geometry editing, Bézier subdivision, boolean operations, pre-commit and pre-export validation, backing protection, shared-boundary integrity, project format, storage recovery, edits, exports, image-file integrity, the shared workflow and the platform boundary.
 - Desktop decoder, workflow and Compose UI tests, plus portable ZIP generation.
 - Android lint.
 - A debug APK build.
