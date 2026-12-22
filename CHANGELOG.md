@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased — 0.4.0, Phase IV
+## 0.4.1 — Phase IV-A release candidate
+
+- Clean, Balanced and Detailed connect antialiased diagonal strokes where the intervening pixel shows ink coverage. The stroke may be slightly thicker.
+- Solid color details in compressed images can survive even when JPEG variation spreads their samples across several palette bins. Weak accents and fine arcs can still break up.
+- Desktop About and the packaged self-check display the release version. macOS archives include the version and architecture in `VERSION.txt`. Android debug builds identify as 0.4.1.
+- Layer moves and merges still use one fill per layer. Save a copy before combining differently colored artwork. See [validation, limitations and hands-on checks](docs/phases/phase-04a-stabilization.md).
+
+## 0.4.0 — Phase IV
 
 - **Changed:** Minimum Feature Size is the area in source pixels of a connected single-color region and applies to every layer in Clean, Balanced and Detailed. At the default of 2 they drop isolated single pixels. Set 1 to keep them.
 - **Changed:** Automatic background removal handles uneven, noisy and edge-touching backgrounds and protects similar artwork. Choose *Keep all* for full-bleed images.

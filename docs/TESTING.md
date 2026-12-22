@@ -22,6 +22,8 @@ See [setup](SETUP.md) for the build environment and [historical phase reports](p
 
 For a baseline, build the core classes of the older commit and run the current benchmark against them, so both use the same inputs. Reference SVG and DXF files must match byte for byte. See the [Phase IV report](phases/phase-04-quality-and-editing.md) for the metrics.
 
+For local artwork, append `"-Partwork=path/to/mark.png;path/to/compressed.jpg"` to `:core:phaseIVBenchmark`. Use distinct filenames and the same files for both runs. Local rows have no clean target, so inspect the SVG alongside the input and compare shape counts, small regions and geometry errors. Keep source images and derived renders in ignored directories. Compare every `*-REFERENCE.svg` and `*-REFERENCE.dxf` byte for byte.
+
 Run `:desktop:test -PuiShots=<folder>` to save screenshots from the interface tests.
 
 ## Geometry and export verification
