@@ -10,5 +10,6 @@ These reports summarize historical measurements and verification at each checkpo
 - [Geometry hardening](phase-03a-geometry-hardening.md)
 - [macOS compatibility](phase-03b-macos-compatibility.md)
 - [Adaptive conversion quality](phase-03c-adaptive-quality.md)
+- [Vectorization quality and editing workflow](phase-04-quality-and-editing.md)
 
 [Development case study](../DEVELOPMENT_CASE_STUDY.md)

@@ -8,7 +8,7 @@ plugins {
 }
 
 /** Desktop release version; the Windows executable's file version is derived from it. */
-val appVersion = "0.3.0"
+val appVersion = "0.4.0"
 
 kotlin {
     jvmToolchain(17)
@@ -63,7 +63,7 @@ compose.desktop {
             macOS {
                 bundleID = "dev.ghosticus.imgtosvg"
                 // jpackage requires a positive first component on macOS.
-                packageVersion = "1.0.3"
+                packageVersion = "1.0.4"
                 iconFile.set(layout.buildDirectory.file("icon/Img-to-SVG.icns"))
             }
             windows {

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — 0.4.0, Phase IV
+
+- **Changed:** Minimum Feature Size is the area in source pixels of a connected single-color region and applies to every layer in Clean, Balanced and Detailed. At the default of 2 they drop isolated single pixels. Set 1 to keep them.
+- **Changed:** Automatic background removal handles uneven, noisy and edge-touching backgrounds and protects similar artwork. Choose *Keep all* for full-bleed images.
+- Thin strokes keep their color and stay connected more often. Fewer fragments in compressed and noisy images.
+- Moving shapes between layers works for traced artwork. Shapes in one layer may touch and overlap.
+- Select several shapes and layers, add layers and merge them.
+- Simplify, smooth and round paths, with a preview and node counts.
+- Desktop: rectangle and lasso selection, conversion of a selected area, background preview, rounded corners during conversion and a collapsible side panel.
+- Reference output is unchanged. See the [Phase IV report](docs/phases/phase-04-quality-and-editing.md) for measurements and limits.
+
 ## Unreleased — Phase III-C
 
 - Clean, Balanced and Detailed adapt palette selection and fragment cleanup to raster size, noise and compression. Minimum Feature Size gives uncertain patches below the requested area more weight during cleanup.

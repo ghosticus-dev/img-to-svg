@@ -21,6 +21,18 @@ Android, Windows and macOS share the engine, workflow rules and project storage.
 | `core.edit` | Platform-independent interactive vector editing: `RingEditing` (shape grouping, hit testing, transforms, de Casteljau subdivision, anchor/handle editing, hierarchy rebuild), `BooleanOps` (planar union/subtract, backing regeneration, hole filling, fragment cleanup), `GeometryValidator` (integrity checks and backing-containment warnings), and `GeometryCommands`. |
 | `core.workflow` | Logic a front end would otherwise duplicate: `ConversionOptions` and `BackgroundChoice` (the settings people choose, mapped to engine `Settings`), `ConversionProgress` and `ConversionMessages`, `ImageImport` (limits, format sniffing, integrity, readable errors), and `ProjectSession` (open project, undo/redo, save tracking). |
 
+### Document commands and overlapping shapes
+
+`DocumentCommands` holds edits that span layers: move, delete, scale, translate, add and merge layers, and selection by region. `PathTools` holds simplify, smooth and round. Both return a complete new `EditState` or a reason for refusing, so each is one undo step and both front ends behave alike.
+
+A layer is a set of independent shapes, each an exterior with its holes. Shapes of one layer may touch or overlap. They fill as a union: `Layer.overlapping` selects the non-zero rule in SVG and on screen, and other layers keep the even-odd rule and their earlier markup. Self-crossing contours, misplaced holes and any overlap on the base are still errors. Color is a property of the layer.
+
+`PathTools` splits contours into chains between junctions. Neighbors that share a chain, in either direction, get the same result. If a changed contour is invalid, the tool reduces its strength around that contour and tries again.
+
+### Regions
+
+`Settings.region` converts a rectangle as if the image were cropped and places the result back on the full canvas. `Settings.cornerRadius` rounds during conversion. Both are optional fields in schema version 1.
+
 Everything in `core` is synchronous and has no threading model of its own. Front ends call it from background threads or coroutines, and can cancel a conversion by throwing from its `ProgressListener`.
 
 ## Platform adapters
