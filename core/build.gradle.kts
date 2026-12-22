@@ -24,6 +24,34 @@ tasks.register<JavaExec>("adaptiveBenchmark") {
     args(providers.gradleProperty("runName").getOrElse("candidate"))
 }
 
+// Phase IV corpus: -PrunName=<folder> writes metrics and renders to fixtures/outputs/iv/<folder>.
+tasks.register<JavaExec>("phaseIVBenchmark") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.ghosticus.vectorlayers.core.PhaseIVBenchmarkKt")
+    workingDir = rootDir
+    maxHeapSize = "512m"
+    args("fixtures/outputs/iv/" + providers.gradleProperty("runName").getOrElse("candidate"))
+    providers.gradleProperty("artwork").orNull?.let { args(it.split(';')) }
+}
+
+// Simplify, smooth and round on the same corpus: node counts, visible change, gaps and time.
+tasks.register<JavaExec>("phaseIVTools") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.ghosticus.vectorlayers.core.PhaseIVToolsBenchmarkKt")
+    workingDir = rootDir
+    maxHeapSize = "512m"
+    args("fixtures/outputs/iv/tools")
+}
+
+// Edited documents for scripts/validate-phase-iv.py.
+tasks.register<JavaExec>("phaseIVExports") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.ghosticus.vectorlayers.core.PhaseIVExportsKt")
+    workingDir = rootDir
+    maxHeapSize = "512m"
+    args("fixtures/outputs/iv/exports")
+}
+
 tasks.register<JavaExec>("preview") {
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("dev.ghosticus.vectorlayers.core.TestPreviewKt")

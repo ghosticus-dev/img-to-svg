@@ -14,7 +14,7 @@ class TestAdaptive {
         inputs.forEachIndexed { index, input ->
             val raster = Raster(Metadata(RasterSize(64,64),if (index == 0) "image/jpeg" else "image/png"),
                 input.getRGB(0,0,64,64,null,0,64))
-            val snapshot = Converter().convert(raster,Preset.BALANCED.settings()).original
+            val snapshot = Converter().convert(raster,Preset.BALANCED.settings().copy(minPixels = 1)).original
             val rings = snapshot.layers.flatMap { it.rings }
             assertTrue(rings.count { !it.hole } in 10..14)
             assertEquals(1,rings.count { it.hole })
@@ -93,10 +93,13 @@ class TestAdaptive {
             data[7*n+22] = 0xffff3300.toInt()
             for (y in 10..20) data[y*n+22] = 0xffff3300.toInt()
             val raster = Raster(Metadata(RasterSize(n,n)),data)
-            val result = Converter().convert(raster,Preset.CLEAN.settings().copy(minPixels = 64)).original
+            val result = Converter().convert(raster,Preset.CLEAN.settings().copy(minPixels = 1)).original
             assertEquals(2,result.layers.size)
             assertEquals(1,result.layers.sumOf { layer -> layer.rings.count { it.hole } })
             assertEquals(2,result.layers.single { it.rgb == 0xff3300 }.components)
+            // Before Phase IV the threshold spared isolated artwork. It now applies to every region.
+            val filtered = Converter().convert(raster,Preset.CLEAN.settings().copy(minPixels = 12)).original
+            assertTrue(filtered.layers.none { it.rgb == 0xff3300 })
         }
     }
 }

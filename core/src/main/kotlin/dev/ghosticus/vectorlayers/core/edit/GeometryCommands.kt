@@ -13,7 +13,10 @@ import kotlin.math.abs
  * non-blocking warnings such as overlay extending past backing) or a rejection with a readable reason.
  */
 sealed interface GeometryCommandResult {
-    data class Ready(val edit: LayerEdit, val warnings: List<ValidationIssue> = emptyList()) : GeometryCommandResult
+    /** [selection] names the affected shapes after the edit, or null when indices did not change. */
+    data class Ready(
+        val edit: LayerEdit, val warnings: List<ValidationIssue> = emptyList(), val selection: Set<ShapeRef>? = null
+    ) : GeometryCommandResult
     data class Rejected(val reason: String, val issues: List<ValidationIssue> = emptyList()) : GeometryCommandResult
 }
 
@@ -68,7 +71,7 @@ object GeometryCommands {
         if (dx == 0.0 && dy == 0.0) return GeometryCommandResult.Ready(LayerEdit.ReplaceRings(layerId, layer.rings))
         val affected = shapeRoots.flatMap { shapeDescendants(layer.rings, it) }.toSet()
         return try {
-            val next = layer.rings.mapIndexed { i, r -> if (i in affected) r.translated(dx, dy, size) else r }
+            val next = DocumentCommands.detachIslands(layer.rings.mapIndexed { i, r -> if (i in affected) r.translated(dx, dy, size) else r })
             finalizeSingleLayer(state, layerId, next, size, layerMode)
         } catch (e: IllegalArgumentException) {
             GeometryCommandResult.Rejected(e.message ?: "Move failed.")
@@ -98,7 +101,7 @@ object GeometryCommands {
         val px = pivot?.x ?: combinedBounds.centerX
         val py = pivot?.y ?: combinedBounds.centerY
         return try {
-            val next = layer.rings.mapIndexed { i, r -> if (i in affected) r.scaled(scaleX, scaleY, px, py, size) else r }
+            val next = DocumentCommands.detachIslands(layer.rings.mapIndexed { i, r -> if (i in affected) r.scaled(scaleX, scaleY, px, py, size) else r })
             finalizeSingleLayer(state, layerId, next, size, layerMode)
         } catch (e: IllegalArgumentException) {
             GeometryCommandResult.Rejected(e.message ?: "Resize failed.")
@@ -130,49 +133,7 @@ object GeometryCommands {
         layerMode: LayerMode = LayerMode.STACKED
     ): GeometryCommandResult {
         if (fromLayerId == toLayerId) return GeometryCommandResult.Rejected("Choose a different target layer.")
-        checkUnlocked(state, fromLayerId)?.let { return GeometryCommandResult.Rejected(it) }
-        checkUnlocked(state, toLayerId)?.let { return GeometryCommandResult.Rejected(it) }
-        val from = state.layer(fromLayerId)!!
-        val to = state.layer(toLayerId)!!
-        if (to.isBacking) {
-            return GeometryCommandResult.Rejected("Cannot move shapes into the base silhouette. Use Regenerate Base to update the backing.")
-        }
-        val validRoots = shapeRoots.filter { it in from.rings.indices && !from.rings[it].hole }
-        if (validRoots.isEmpty()) return GeometryCommandResult.Rejected("No shapes selected.")
-
-        val moveIndices = validRoots.flatMap { shapeDescendants(from.rings, it) }.toSet()
-        val movedRaw = moveIndices.sorted().map { from.rings[it] }
-        val remaining = BooleanOps.removeShapes(from.rings, validRoots.toSet())
-
-        // Remap parent indices inside the moved group appended after to.rings.
-        val indexMap = HashMap<Int, Int>()
-        val baseOffset = to.rings.size
-        moveIndices.sorted().forEachIndexed { pos, oldIdx -> indexMap[oldIdx] = baseOffset + pos }
-        val movedAppended = movedRaw.map { r ->
-            val newParent = r.parent?.let { indexMap[it] }
-            val newHole = if (r.hole && newParent == null) false else r.hole
-            Ring(r.nodes, newParent, newHole, r.segments)
-        }
-        val combinedTarget = to.rings + movedAppended
-
-        val nextFrom = from.copy(rings = remaining)
-        val nextTo = to.copy(rings = combinedTarget)
-        val fromReport = GeometryValidator.validateLayer(nextFrom, size)
-        if (!fromReport.isValid) return GeometryCommandResult.Rejected(fromReport.errors.first().message, fromReport.errors)
-        val toReport = GeometryValidator.validateLayer(nextTo, size)
-        if (!toReport.isValid) return GeometryCommandResult.Rejected(toReport.errors.first().message, toReport.errors)
-
-        val nextState = EditState(state.layers.map {
-            when (it.id) {
-                fromLayerId -> nextFrom
-                toLayerId -> nextTo
-                else -> it
-            }
-        })
-        val warnings = if (layerMode == LayerMode.STACKED && nextState.backing != null) {
-            GeometryValidator.checkOverlaysWithinBacking(nextState, size)
-        } else emptyList()
-        return GeometryCommandResult.Ready(LayerEdit.Replace(nextState), warnings)
+        return DocumentCommands.moveToLayer(state, shapeRoots.mapTo(LinkedHashSet()) { ShapeRef(fromLayerId, it) }, toLayerId, size, layerMode)
     }
 
     /** Fills (removes) an individual internal hole ring. */

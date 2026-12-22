@@ -23,6 +23,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -68,7 +69,7 @@ fun modeHelp(m: LayerMode) = when (m) {
     LayerMode.OUTLINE -> "Only the solid exterior silhouette, for a single cut."
 }
 
-fun summary(o: ConversionOptions) = "${presetLabel(o.preset)} · ${modeLabel(o.layerMode)} · ${o.background.label} background"
+fun summary(o: ConversionOptions) = "${presetLabel(o.preset)} · ${modeLabel(o.layerMode)} · ${o.background.label} background" + (o.region?.let { " · ${it.width} × ${it.height} px area" } ?: "")
 
 /** Conversion settings for a newly imported image, with the Convert action pinned at the bottom. */
 @Composable
@@ -77,11 +78,10 @@ fun SettingsPanel(state: AppState, image: StagedImage, modifier: Modifier = Modi
     val enabled = progress == null
     val o = state.options
     fun update(change: ConversionOptions) { if (enabled) state.options = change }
-    var advanced by remember { mutableStateOf(false) }
     var pickingBacking by remember { mutableStateOf(false) }
     var pickingBackground by remember { mutableStateOf(false) }
     Column(modifier) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(state.settingsScroll).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             Text(if (state.regenerating != null) "Convert again" else "Conversion settings", style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(top = 14.dp))
             if (state.regenerating != null) Hint("Creates a new project from the same image. “${state.regenerating!!.name}” stays as it is.")
@@ -137,21 +137,48 @@ fun SettingsPanel(state: AppState, image: StagedImage, modifier: Modifier = Modi
                     help = "Higher removes more near-background shades, such as soft edges.")
             }
 
-            HorizontalDivider(Modifier.padding(top = 16.dp))
-            Row(Modifier.fillMaxWidth().clickable { advanced = !advanced }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Advanced settings", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                Icon(if (advanced) Icons.ChevronDown else Icons.ChevronRight,
-                    contentDescription = if (advanced) "Hide advanced settings" else "Show advanced settings", modifier = Modifier.size(18.dp))
+            if (o.background != BackgroundChoice.PRESERVE) {
+                val tools = state.sourceTools
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Show what will be removed", style = MaterialTheme.typography.bodyMedium)
+                        val found = tools.background?.takeIf { tools.showBackground }
+                        Hint(when {
+                            found == null -> "Marks the detected background on the image."
+                            found.overlay == null -> "No background found. Everything will be kept."
+                            else -> "Pink stripes: ${found.rgb?.hex() ?: "transparent pixels"}, ${"%.0f".format(Locale.ROOT, found.percent)}% of the area."
+                        })
+                    }
+                    Switch(checked = tools.showBackground, onCheckedChange = { tools.showBackground = it })
+                }
             }
-            if (advanced) {
+
+            SectionTitle("Area to convert")
+            Segmented(listOf(false, true), state.sourceTools.choosingArea, { if (it) "Selected area" else "Whole image" },
+                { if (enabled) state.sourceTools.chooseArea(it) }, enabled)
+            val area = o.region
+            if (state.sourceTools.choosingArea) {
+                Hint(if (area == null) "Drag on the image to draw a rectangle."
+                    else "${area.width} × ${area.height} px at ${area.x}, ${area.y}. Drag the handles to adjust, inside to move, outside to redraw. Pan with the middle button.")
+                Hint("Only this area is converted. The canvas keeps the size of the image, so the artwork stays in place.")
+                if (area != null) TextButton(onClick = { state.sourceTools.setArea(null) }, enabled = enabled) { Text("Clear area") }
+            }
+
+            HorizontalDivider(Modifier.padding(top = 16.dp))
+            Row(Modifier.fillMaxWidth().clickable { state.advancedOpen = !state.advancedOpen }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Advanced settings", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Icon(if (state.advancedOpen) Icons.ChevronDown else Icons.ChevronRight,
+                    contentDescription = if (state.advancedOpen) "Hide advanced settings" else "Show advanced settings", modifier = Modifier.size(18.dp))
+            }
+            if (state.advancedOpen) {
                 LabeledSlider("Color tolerance", o.colorTolerance.toFloat(), 0f..20f, { "%.1f".format(Locale.ROOT, it) },
                     { update(o.copy(colorTolerance = (it * 10).roundToInt() / 10.0)) }, enabled = enabled,
                     help = "Higher merges similar shades into one layer.")
                 LabeledSlider("Maximum colors", o.maxColors.toFloat(), 2f..64f, { it.roundToInt().toString() },
                     { update(o.copy(maxColors = it.roundToInt())) }, steps = 61, enabled = enabled)
-                LabeledSlider("Minimum feature size", o.minPixels.toFloat(), 1f..64f, { "${it.roundToInt()} px" },
+                LabeledSlider("Minimum feature size", o.minPixels.toFloat(), 1f..64f, { if (it.roundToInt() <= 1) "Off" else "${it.roundToInt()} px²" },
                     { update(o.copy(minPixels = it.roundToInt())) }, enabled = enabled,
-                    help = "Removes specks smaller than this. Keep it low to preserve small details.")
+                    help = "Areas of one color with fewer pixels than this join their surroundings. 4 px² is a 2 × 2 dot.")
                 if (o.preset == Preset.REFERENCE) {
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -165,6 +192,9 @@ fun SettingsPanel(state: AppState, image: StagedImage, modifier: Modifier = Modi
                         { "%.2f px".format(Locale.ROOT, it) }, { update(o.copy(curveTolerance = (it * 100).roundToInt() / 100.0)) },
                         enabled = enabled, help = "How far curves may stray from the pixel edge. Higher gives fewer nodes.")
                 }
+                if (o.preset != Preset.REFERENCE) LabeledSlider("Round corners", o.cornerRadius.toFloat(), 0f..20f,
+                    { if (it < 0.5f) "Off" else "%.1f px".format(Locale.ROOT, it) }, { update(o.copy(cornerRadius = (it * 2).roundToInt() / 2.0)) },
+                    enabled = enabled, help = "Also available after converting, with a preview: Refine > Round.")
                 LabeledSlider("Transparency cutoff", o.alphaThreshold.toFloat(), 1f..255f, { it.roundToInt().toString() },
                     { update(o.copy(alphaThreshold = it.roundToInt())) }, enabled = enabled,
                     help = "Pixels less opaque than this count as transparent.")
@@ -180,8 +210,9 @@ fun SettingsPanel(state: AppState, image: StagedImage, modifier: Modifier = Modi
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 6.dp))
             }
             Spacer(Modifier.height(10.dp))
-            Button(onClick = { state.convert() }, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
-                Text("Convert", style = MaterialTheme.typography.titleMedium)
+            Button(onClick = { state.convert() }, enabled = enabled && (o.region != null || !state.sourceTools.choosingArea),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
+                Text(if (o.region != null) "Convert area" else "Convert", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.width(8.dp))
                 Text("$primaryKey+Enter", style = MaterialTheme.typography.labelSmall)
             }

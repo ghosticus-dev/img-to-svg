@@ -6,6 +6,7 @@ import dev.ghosticus.vectorlayers.core.LayerKind
 import dev.ghosticus.vectorlayers.core.LayerMode
 import dev.ghosticus.vectorlayers.core.Mask
 import dev.ghosticus.vectorlayers.core.Metadata
+import dev.ghosticus.vectorlayers.core.PixelRect
 import dev.ghosticus.vectorlayers.core.Point
 import dev.ghosticus.vectorlayers.core.Preset
 import dev.ghosticus.vectorlayers.core.Ring
@@ -82,7 +83,10 @@ internal class SettingsDoc(
     val minPixels: Int,
     val simplify: Double,
     val backingColor: String? = null,
-    val fitError: Double? = null
+    val fitError: Double? = null,
+    /** x, y, width, height. Optional since Phase IV; earlier versions ignore it. */
+    val region: List<Int>? = null,
+    val cornerRadius: Double? = null
 )
 
 @Serializable
@@ -123,7 +127,7 @@ internal class RingDoc(
 internal object ProjectCodec {
     private const val MASK_ENCODING = "bitset-deflate-base64"
     private const val MAX_NODES = 600_000
-    private const val MAX_LAYERS = 80
+    const val MAX_LAYERS = 80
     private const val MAX_RINGS = 6_000
     private val uuid = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
     private val sha = Regex("^[0-9a-f]{64}$")
@@ -155,7 +159,8 @@ internal object ProjectCodec {
     private fun SourceImage.toDoc() = SourceDoc(fileName, displayName, mime, width, height, byteSize, sha256, hasTransparency)
     private fun ExportPrefs.toDoc() = ExportDoc(format.name, scope.name, unit.name, width, flatnessPx, singlePass)
     private fun Settings.toDoc() = SettingsDoc(preset.name, layerMode.name, background.name, color(manualRgb),
-        backgroundTolerance, alphaThreshold, maxColors, colorTolerance, minPixels, simplify, backingRgb?.let(::color), fitError)
+        backgroundTolerance, alphaThreshold, maxColors, colorTolerance, minPixels, simplify, backingRgb?.let(::color), fitError,
+        region?.let { listOf(it.x, it.y, it.width, it.height) }, cornerRadius)
 
     private fun EditableLayer.toDoc() = LayerDoc(id, kind.name, color(rgb), name, sourceId, visible, locked, null, rings.map { it.toDoc() })
     private fun Layer.toDoc() = LayerDoc(id, kind.name, color(rgb), name, null, true, false, mask.toDoc(), rings.map { it.toDoc() })
@@ -272,9 +277,12 @@ internal object ProjectCodec {
             preset = enumValue<Preset>(preset),
             layerMode = enumValue<LayerMode>(layerMode),
             backingRgb = backingColor?.let(::parseColor),
-            fitError = fitError
+            fitError = fitError,
+            region = region?.let { (x, y, w, h) -> PixelRect(x, y, w, h) },
+            cornerRadius = cornerRadius
         )
     } catch (e: IllegalArgumentException) { fail("Invalid conversion settings") }
+    catch (e: IndexOutOfBoundsException) { fail("Invalid conversion settings") }
 
     private inline fun <reified E : Enum<E>> enumValue(name: String): E =
         enumValues<E>().firstOrNull { it.name == name } ?: fail("Unknown ${E::class.simpleName} value “$name”")

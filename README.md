@@ -12,11 +12,11 @@ Img-to-SVG turns flat-color PNG, JPEG and WebP artwork into editable SVG and DXF
 
 ## Convert an image
 
-For small logos and compressed images, start with Balanced. Clean merges more uncertain color patches. Detailed favors smaller features. Reference keeps the original grid trace. See the [adaptive conversion measurements and visual comparisons](docs/phases/phase-03c-adaptive-quality.md).
+For small logos and compressed images, start with Balanced. Clean merges more uncertain color patches. Detailed favors smaller features. Reference keeps the original grid trace. See the [measurements and visual comparisons](docs/phases/phase-04-quality-and-editing.md).
 
-1. Import an image and choose a preset and background option.
+1. Import an image and choose a preset and background option. On desktop, preview the background or select part of the image.
 2. Convert with **Stacked** for color layers over a solid backing, **Separated** for individual colors, or **Outline only** for the backing by itself.
-3. Compare the trace with the source. Adjust layers, shapes or Bézier nodes as needed.
+3. Compare the trace with the source. Adjust layers, shapes or Bézier nodes as needed, and simplify, smooth or round paths.
 4. Export visible or selected layers as SVG or DXF. Save an editable package to continue on another device.
 
 The tracer is designed for illustrations with clear fills. Photos and gradients can create unwanted patches, and tiny features can disappear. Review the result at the intended physical scale. CAD application imports and fabrication hardware remain unverified.

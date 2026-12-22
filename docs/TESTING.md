@@ -10,6 +10,22 @@ See [setup](SETUP.md) for the build environment and [historical phase reports](p
 | Android instrumentation | `:app:connectedDebugAndroidTest` | Decoding, storage and canvas gestures on a connected emulator or device. The optional reference benchmark requires local images. |
 | Desktop packaging | `:desktop:portableZip` | Host-specific portable bundle. Windows has `scripts/check-portable.ps1`. macOS packaging checks the extracted app. |
 
+## Phase IV corpus
+
+| Task | Writes to `fixtures/outputs/iv/` |
+| --- | --- |
+| `:core:phaseIVBenchmark -PrunName=candidate` | Renders, SVG, DXF and `metrics.csv` for 19 generated images and four presets |
+| `:core:phaseIVTools` | Simplify, smooth and round on the same images, with `tools.csv` |
+| `:core:phaseIVExports` | Edited documents for `scripts/validate-phase-iv.py` |
+
+`validate-phase-iv.py` uses the Python environment from [setup](SETUP.md#compare-fitted-presets). It renders each SVG with resvg, compares it with a separate drawing of the document and checks DXF contours and areas with ezdxf and shapely. It exits with an error if any document fails.
+
+For a baseline, build the core classes of the older commit and run the current benchmark against them, so both use the same inputs. Reference SVG and DXF files must match byte for byte. See the [Phase IV report](phases/phase-04-quality-and-editing.md) for the metrics.
+
+For local artwork, append `"-Partwork=path/to/mark.png;path/to/compressed.jpg"` to `:core:phaseIVBenchmark`. Use distinct filenames and the same files for both runs. Local rows have no clean target, so inspect the SVG alongside the input and compare shape counts, small regions and geometry errors. Keep source images and derived renders in ignored directories. Compare every `*-REFERENCE.svg` and `*-REFERENCE.dxf` byte for byte.
+
+Run `:desktop:test -PuiShots=<folder>` to save screenshots from the interface tests.
+
 ## Geometry and export verification
 
 Run `:core:adaptiveBenchmark -PrunName=candidate` to write generated inputs, vector renders, SVG, DXF and per-case measurements under `fixtures/outputs/iiic/candidate/`. Use a separate run name for the baseline. For the pre-III-C commit, copy the benchmark task from `core/build.gradle.kts` and its `AdaptiveBenchmark.kt` test source into a separate checkout. Use the same JDK, run the task alone and compare input PNG bytes before interpreting differences. See the [Phase III-C report](phases/phase-03c-adaptive-quality.md) for metric definitions.

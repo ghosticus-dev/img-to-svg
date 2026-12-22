@@ -2,8 +2,17 @@ package dev.ghosticus.vectorlayers.desktop
 
 import dev.ghosticus.vectorlayers.core.Converter
 import dev.ghosticus.vectorlayers.core.LayerMode
+import dev.ghosticus.vectorlayers.core.PixelRect
 import dev.ghosticus.vectorlayers.core.Preset
 import dev.ghosticus.vectorlayers.core.Raster
+import dev.ghosticus.vectorlayers.core.edit.DocumentCommands
+import dev.ghosticus.vectorlayers.core.edit.GeometryCommandResult
+import dev.ghosticus.vectorlayers.core.edit.GeometryValidator
+import dev.ghosticus.vectorlayers.core.edit.LayerResult
+import dev.ghosticus.vectorlayers.core.edit.PathTool
+import dev.ghosticus.vectorlayers.core.edit.PathTools
+import dev.ghosticus.vectorlayers.core.edit.ringBounds
+import dev.ghosticus.vectorlayers.core.project.EditState
 import dev.ghosticus.vectorlayers.core.project.ExportPlan
 import dev.ghosticus.vectorlayers.core.project.ExportPrefs
 import dev.ghosticus.vectorlayers.core.project.ExportScope
@@ -67,7 +76,7 @@ object SelfCheck {
         Files.createDirectories(reportDir)
         val work = Files.createTempDirectory("img-to-svg-self-check")
         val report = StringBuilder()
-        report.appendLine("Img-to-SVG self-check ${System.getProperty("jpackage.app-version") ?: "(development build)"}")
+        report.appendLine("Img-to-SVG self-check ${dev.ghosticus.vectorlayers.desktop.ui.appVersion()}")
         report.appendLine("Time: ${Instant.now()}")
         report.appendLine("java.home: ${System.getProperty("java.home")}")
         report.appendLine("java.version: ${System.getProperty("java.vendor")} ${System.getProperty("java.version")} (${System.getProperty("java.vm.name")})")
@@ -184,6 +193,28 @@ object SelfCheck {
                 }
                 "${mode.name.lowercase()} ${snapshot.layers.size} layers"
             }
+        }
+
+        check("Area conversion, layers and path tools") {
+            val s = decode(png, "badge.png")
+            val area = PixelRect(10, 5, 60, 60)
+            val part = Converter().convert(s.raster, ConversionOptions(region = area).toSettings()).original
+            require(part.metadata.size.width == 96) { "the canvas changed size" }
+            require(part.layers.all { l -> l.rings.all { r -> r.ringBounds().let { it.minX >= 9.9 && it.maxX <= 70.1 && it.maxY <= 65.1 } } }) { "geometry outside the area" }
+            val whole = Converter().convert(s.raster, ConversionOptions().toSettings()).original
+            val size = whole.metadata.size
+            var state = EditState.initial(whole)
+            val colors = state.layers.filter { !it.isBacking }
+            val moved = DocumentCommands.moveToLayer(state, DocumentCommands.shapesIn(colors.first()), colors.last().id, size)
+            state = state.apply((moved as? GeometryCommandResult.Ready ?: error("shapes could not be moved")).edit)
+            require(state.layer(colors.first().id)!!.rings.isEmpty()) { "the shapes were not moved" }
+            val merged = DocumentCommands.mergeLayers(state, colors.map { it.id }.toSet())
+            state = state.apply((merged as? LayerResult.Ready ?: error("layers could not be merged")).edit)
+            val refs = state.layers.filter { !it.isBacking }.flatMap { DocumentCommands.shapesIn(it) }.toSet()
+            val simple = PathTools.run(state, refs, PathTool.Simplify(1.0), size)
+            val round = PathTools.run(simple.state, refs, PathTool.Round(2.0), size, joined = false)
+            require(GeometryValidator.validateState(round.state, size).isValid) { "invalid geometry" }
+            "${simple.nodesBefore} → ${simple.nodesAfter} nodes"
         }
 
         check("Project save, edit, reopen, package and export") {

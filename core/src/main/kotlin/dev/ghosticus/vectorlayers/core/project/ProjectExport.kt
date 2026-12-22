@@ -51,7 +51,8 @@ object ProjectExport {
         val masks = project.original.layers.associate { it.id to it.mask }
         val layers = project.state.layers.map { layer ->
             Layer(layer.rgb, layer.sourceId?.let { masks[it] } ?: Mask.EMPTY, layer.rings, layer.kind,
-                ids.getValue(layer.id), layer.name)
+                ids.getValue(layer.id), layer.name,
+                !layer.isBacking && GeometryValidator.hasOverlappingShapes(layer.rings, project.original.metadata.size))
         }
         return Snapshot.of(project.original.metadata, project.original.settings, project.original.backgroundRgb, layers)
     }
@@ -65,17 +66,20 @@ object ProjectExport {
     fun render(project: Project, request: ExportRequest): List<ExportFile> {
         val state = project.state
         val ids = exportIds(state)
-        val chosen: List<EditableLayer> = when (request.scope) {
+        // An empty layer is a valid part of a project, but a file has nothing to write for it.
+        val inScope: List<EditableLayer> = when (request.scope) {
             ExportScope.VISIBLE_COMBINED, ExportScope.EACH_VISIBLE_LAYER -> state.layers.filter { it.visible }
             ExportScope.SELECTED_LAYER -> listOfNotNull(request.selectedLayerId?.let { state.layer(it) })
             ExportScope.BACKING_ONLY -> listOfNotNull(state.backing)
         }
+        val chosen = inScope.filter { it.rings.isNotEmpty() }
+        if (inScope.isNotEmpty() && chosen.isEmpty()) throw ExportException(
+            inScope.singleOrNull()?.let { "“${it.name}” has no geometry" } ?: "The visible layers are empty")
         if (chosen.isEmpty()) throw ExportException(when (request.scope) {
             ExportScope.SELECTED_LAYER -> "Select a layer to export"
             ExportScope.BACKING_ONLY -> "This project has no base silhouette"
             else -> "No visible layers to export"
         })
-        chosen.firstOrNull { it.rings.isEmpty() }?.let { throw ExportException("“${it.name}” has no geometry") }
         val rasterSize = RasterSize(project.source.width, project.source.height)
         for (layer in chosen) {
             val report = GeometryValidator.validateLayer(layer, rasterSize)

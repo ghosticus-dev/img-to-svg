@@ -12,10 +12,10 @@ import dev.ghosticus.vectorlayers.core.project.Project
 import java.io.ByteArrayOutputStream
 import java.util.IdentityHashMap
 
-/** Android adapter for [PathGeometry]: the same geometry the SVG writer emits, as an even-odd android Path. */
+/** Android adapter for [PathGeometry]: the same geometry the SVG writer emits, as a non-zero android Path. */
 object Geometry {
     fun path(rings: List<Ring>): Path = Path().apply {
-        fillType = Path.FillType.EVEN_ODD
+        fillType = Path.FillType.WINDING
         PathGeometry.emit(rings, object : PathSink {
             override fun moveTo(x: Double, y: Double) = this@apply.moveTo(x.toFloat(), y.toFloat())
             override fun lineTo(x: Double, y: Double) = this@apply.lineTo(x.toFloat(), y.toFloat())
@@ -31,7 +31,11 @@ class PathCache {
     private val cache = IdentityHashMap<List<Ring>, Path>()
 
     @Synchronized
-    fun get(rings: List<Ring>): Path = cache.getOrPut(rings) { Geometry.path(rings) }
+    fun get(rings: List<Ring>): Path {
+        // Previews create new geometry for every frame; do not keep it all.
+        if (cache.size > 400) cache.clear()
+        return cache.getOrPut(rings) { Geometry.path(rings) }
+    }
 
     @Synchronized
     fun clear() = cache.clear()

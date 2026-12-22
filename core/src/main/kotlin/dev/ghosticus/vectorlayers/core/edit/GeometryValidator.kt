@@ -36,7 +36,9 @@ data class ValidationIssue(
     val code: IssueCode,
     val layerId: String?,
     val ringIndex: Int?,
-    val message: String
+    val message: String,
+    /** Where the problem is, when it has one place. */
+    val location: Vec? = null
 )
 
 data class ValidationReport(val issues: List<ValidationIssue>) {
@@ -239,13 +241,14 @@ object GeometryValidator {
             if (selfDefect != null) {
                 issues.add(ValidationIssue(
                     IssueSeverity.ERROR,
-                    selfDefect,
+                    selfDefect.first,
                     layerId,
                     i,
-                    if (selfDefect == IssueCode.SELF_TOUCHING)
+                    if (selfDefect.first == IssueCode.SELF_TOUCHING)
                         "“$layerName” contour ${i + 1} touches or overlaps itself."
                     else
-                        "“$layerName” contour ${i + 1} intersects itself."
+                        "“$layerName” contour ${i + 1} intersects itself.",
+                    selfDefect.second
                 ))
             } else {
                 ringValid[i] = true
@@ -270,17 +273,25 @@ object GeometryValidator {
                 ))
                 continue
             }
-            if (!isPolygonContainedIn(childPoly, parentPoly, polyBounds[pIdx], CONTAINMENT_TOLERANCE)) {
+            val outside = pointOutside(childPoly, parentPoly, polyBounds[pIdx], CONTAINMENT_TOLERANCE)
+            if (outside != null) {
                 issues.add(ValidationIssue(
                     IssueSeverity.ERROR, IssueCode.INVALID_HOLE_CONTAINMENT, layerId, i,
-                    "“$layerName” contour ${i + 1} extends outside its enclosing contour."
+                    "“$layerName” contour ${i + 1} extends outside its enclosing contour.", outside
                 ))
             }
         }
 
-        // Sibling overlap check: distinct shapes sharing the same parent must not contain each other.
+        // Independent shapes may cover each other: they fill as one, and DXF keeps every outline. The base may not.
+        if (!isBacking) for (pair in containedShapes(rings, sampledPolys, polyBounds, polyAreas, ringValid)) {
+            if (issues.any { it.code == IssueCode.CONTOUR_INTERSECTION && it.ringIndex == pair.second }) continue
+            issues.add(ValidationIssue(IssueSeverity.WARNING, IssueCode.CONTOUR_INTERSECTION, layerId, pair.second,
+                "“$layerName” contours ${pair.first + 1} and ${pair.second + 1} overlap."))
+        }
+
+        // Sibling overlap check: holes of one shape, and base components, must not contain each other.
         for (i in rings.indices) {
-            if (!ringValid[i]) continue
+            if (!ringValid[i] || !rings[i].hole && !isBacking) continue
             val ri = rings[i]
             val pi = sampledPolys[i]
             for (j in i + 1 until rings.size) {
@@ -303,6 +314,43 @@ object GeometryValidator {
         }
 
         return issues
+    }
+
+    /** Whether two independent shapes of one layer cover a common area. Shared edges do not count. */
+    fun hasOverlappingShapes(rings: List<Ring>, size: RasterSize, flatness: Double = DEFAULT_FLATNESS): Boolean {
+        if (rings.count { !it.hole } < 2) return false
+        val polys = rings.map { deduplicateConsecutive(it.samplePoints(flatness)) }
+        val bounds = polys.map { Bounds.of(it) }
+        val valid = BooleanArray(rings.size) { polys[it].size >= 3 }
+        if (checkIntraLayerIntersections(null, "", rings, polys, bounds, valid, size, false)
+                .any { it.severity == IssueSeverity.WARNING }) return true
+        val areas = DoubleArray(rings.size) { if (valid[it]) abs(signedArea(polys[it])) else 0.0 }
+        return containedShapes(rings, polys, bounds, areas, valid).any()
+    }
+
+    /** Pairs of exteriors where one lies on the filled area of the other, or both are the same shape. */
+    private fun containedShapes(
+        rings: List<Ring>, polys: List<List<Vec>>, bounds: List<Bounds>, areas: DoubleArray, valid: BooleanArray
+    ): Sequence<Pair<Int, Int>> = sequence {
+        val exteriors = rings.indices.filter { valid[it] && !rings[it].hole }.sortedBy { bounds[it].minX }
+        val holes = rings.indices.filter { valid[it] && rings[it].hole }.groupBy { rings[it].parent }
+        fun covers(outer: Int, inner: Int): Boolean {
+            if (areas[outer] < areas[inner]) return false
+            val poly = polys[inner]
+            return (0 until minOf(8, poly.size)).any { k ->
+                val p = poly[k * poly.size / minOf(8, poly.size)]
+                pointStrictlyInside(p, polys[outer], TOUCH_TOLERANCE) &&
+                    holes[outer].orEmpty().none { pointInsideOrOnBoundary(p, polys[it], bounds[it], TOUCH_TOLERANCE) }
+            }
+        }
+        for (a in exteriors.indices) for (b in a + 1 until exteriors.size) {
+            val i = minOf(exteriors[a], exteriors[b])
+            val j = maxOf(exteriors[a], exteriors[b])
+            if (bounds[exteriors[b]].minX > bounds[exteriors[a]].maxX) break
+            if (!bounds[i].intersects(bounds[j])) continue
+            val same = abs(areas[i] - areas[j]) < MIN_AREA && polys[i].toSet() == polys[j].toSet()
+            if (same || covers(i, j) || covers(j, i)) yield(i to j)
+        }
     }
 
     /**
@@ -431,20 +479,21 @@ object GeometryValidator {
         return false
     }
 
-    private fun isPolygonContainedIn(
+    /** The first vertex or edge midpoint of [child] outside [parent], or null when it is contained. */
+    private fun pointOutside(
         child: List<Vec>,
         parent: List<Vec>,
         parentBounds: Bounds,
         tolerance: Double
-    ): Boolean {
+    ): Vec? {
         val n = child.size
         for (k in 0 until n) {
             val v = child[k]
-            if (!pointInsideOrOnBoundary(v, parent, parentBounds, tolerance)) return false
+            if (!pointInsideOrOnBoundary(v, parent, parentBounds, tolerance)) return v
             val mid = (v + child[(k + 1) % n]) * 0.5
-            if (!pointInsideOrOnBoundary(mid, parent, parentBounds, tolerance)) return false
+            if (!pointInsideOrOnBoundary(mid, parent, parentBounds, tolerance)) return mid
         }
-        return true
+        return null
     }
 
     private fun pointInsideOrOnBoundary(p: Vec, poly: List<Vec>, bounds: Bounds, tolerance: Double): Boolean {
@@ -482,7 +531,7 @@ object GeometryValidator {
      * - Collinear overlapping segments (`SELF_TOUCHING`)
      * - Non-adjacent vertices coinciding or touching a non-adjacent edge (`SELF_TOUCHING`)
      */
-    private fun checkRingSelfIntersections(poly: List<Vec>, size: RasterSize): IssueCode? {
+    private fun checkRingSelfIntersections(poly: List<Vec>, size: RasterSize): Pair<IssueCode, Vec>? {
         val n = poly.size
         if (n < 4) return null
         val cellSize = max(8.0, max(size.width, size.height) / 48.0)
@@ -499,7 +548,7 @@ object GeometryValidator {
                 val bucket = vertexGrid[cellKey(vx + dx, vy + dy)] ?: continue
                 for (j in bucket) {
                     if (j == i || (j + 1) % n == i || (i + 1) % n == j) continue
-                    if ((p - poly[j]).length() <= TOUCH_TOLERANCE) return IssueCode.SELF_TOUCHING
+                    if ((p - poly[j]).length() <= TOUCH_TOLERANCE) return IssueCode.SELF_TOUCHING to p
                 }
             }
             vertexGrid.getOrPut(cellKey(vx, vy)) { mutableListOf() }.add(i)
@@ -520,16 +569,16 @@ object GeometryValidator {
                     val d = poly[(j + 1) % n]
                     val adjacent = (j + 1) % n == i || (i + 1) % n == j
                     if (adjacent) {
-                        if (adjacentSegmentsOverlap(a, b, c, d)) return IssueCode.SELF_TOUCHING
+                        if (adjacentSegmentsOverlap(a, b, c, d)) return IssueCode.SELF_TOUCHING to a
                         continue
                     }
-                    if (segmentsProperlyIntersect(a, b, c, d)) return IssueCode.SELF_INTERSECTION
-                    if (segmentsCollinearOverlap(a, b, c, d)) return IssueCode.SELF_TOUCHING
+                    if (segmentsProperlyIntersect(a, b, c, d)) return IssueCode.SELF_INTERSECTION to a
+                    if (segmentsCollinearOverlap(a, b, c, d)) return IssueCode.SELF_TOUCHING to a
                     if (pointToSegmentDistance(a, c, d) <= TOUCH_TOLERANCE ||
                         pointToSegmentDistance(b, c, d) <= TOUCH_TOLERANCE ||
                         pointToSegmentDistance(c, a, b) <= TOUCH_TOLERANCE ||
                         pointToSegmentDistance(d, a, b) <= TOUCH_TOLERANCE
-                    ) return IssueCode.SELF_TOUCHING
+                    ) return IssueCode.SELF_TOUCHING to a
                 }
                 cell.add(i)
             }
@@ -577,14 +626,15 @@ object GeometryValidator {
                         val pairKey = (lo.toLong() shl 32) or hi.toLong()
                         if (pairKey in reportedPairs) continue
                         if (!bounds[lo].intersects(bounds[hi], TOUCH_TOLERANCE)) continue
-                        val hits = segmentsProperlyIntersect(a, b, other.a, other.b) ||
-                            segmentsCollinearOverlap(a, b, other.a, other.b)
-                        if (hits) {
+                        val crosses = segmentsProperlyIntersect(a, b, other.a, other.b)
+                        // Neighboring regions share edges, so contact between independent shapes is normal.
+                        val independent = !isBacking && root(rings, lo) != root(rings, hi)
+                        if (crosses || !independent && segmentsCollinearOverlap(a, b, other.a, other.b)) {
                             reportedPairs.add(pairKey)
                             val isHoleCrossingParent = rings[lo].parent == hi || rings[hi].parent == lo
                             val code = when {
                                 isBacking -> IssueCode.INVALID_BACKING
-                                isHoleCrossingParent -> IssueCode.INVALID_HOLE_CONTAINMENT
+                                isHoleCrossingParent && !independent -> IssueCode.INVALID_HOLE_CONTAINMENT
                                 else -> IssueCode.CONTOUR_INTERSECTION
                             }
                             val msg = when (code) {
@@ -592,7 +642,8 @@ object GeometryValidator {
                                 IssueCode.INVALID_HOLE_CONTAINMENT -> "“$layerName” hole contour crosses its enclosing boundary."
                                 else -> "“$layerName” contours ${lo + 1} and ${hi + 1} intersect or overlap."
                             }
-                            issues.add(ValidationIssue(IssueSeverity.ERROR, code, layerId, hi, msg))
+                            val severity = if (independent) IssueSeverity.WARNING else IssueSeverity.ERROR
+                            issues.add(ValidationIssue(severity, code, layerId, hi, msg, a))
                         }
                     }
                     cell.add(ref)
@@ -601,6 +652,9 @@ object GeometryValidator {
         }
         return issues
     }
+
+    /** The exterior that ring [i] belongs to: itself, or the parent of a hole. */
+    private fun root(rings: List<Ring>, i: Int) = if (rings[i].hole) rings[i].parent ?: i else i
 
     private fun adjacentSegmentsOverlap(a: Vec, b: Vec, c: Vec, d: Vec): Boolean {
         // Adjacent segments share one endpoint; they overlap if they fold back 180 degrees onto each other.

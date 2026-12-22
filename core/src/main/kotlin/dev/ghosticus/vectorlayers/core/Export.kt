@@ -68,8 +68,10 @@ object Svg : VectorWriter {
         for (layer in snapshot.selected(options)) {
             val role = if (layer.isBacking) """ class="backing"""" else ""
             appendLine("""  <g id="${xml(layer.id)}"$role fill="#${layer.hex}"><title>${xml(layer.name)}</title>""")
-            append("""    <path fill-rule="evenodd" d="""")
-            for (ring in layer.rings) {
+            // Shapes that overlap after editing fill as their union, which needs consistent winding.
+            append("""    <path fill-rule="${if (layer.overlapping) "nonzero" else "evenodd"}" d="""")
+            for (source in layer.rings) {
+                val ring = if (layer.overlapping) PathGeometry.oriented(source) else source
                 if (ring.segments.isEmpty()) ring.nodes.forEachIndexed { i, p ->
                     append(if (i == 0) 'M' else 'L').append(p.x).append(' ').append(p.y)
                 }
@@ -155,7 +157,7 @@ object Dxf : VectorWriter {
         require(!deduplicate || layers.none { it.isBacking }) {
             "Single-pass toolpaths merge shared cuts and cannot separate a stacked backing layer"
         }
-        val paths = snapshot.cadPaths(options.flatnessPx, allowPerLayerFallback = !deduplicate)
+        val paths = snapshot.cadPaths(options.flatnessPx, allowFallback = !deduplicate)
         val seen = hashSetOf<Pair<Vec,Vec>>()
         for (layer in layers) for (ring in layer.rings) {
             val points = paths.getValue(ring)

@@ -1,6 +1,11 @@
 package dev.ghosticus.vectorlayers.core
 
+import dev.ghosticus.vectorlayers.core.edit.DocumentCommands
+import dev.ghosticus.vectorlayers.core.edit.PathTool
+import dev.ghosticus.vectorlayers.core.edit.PathTools
 import dev.ghosticus.vectorlayers.core.model.RasterSize
+import dev.ghosticus.vectorlayers.core.project.EditState
+import dev.ghosticus.vectorlayers.core.project.EditableLayer
 import java.io.Serializable
 import java.util.Collections
 
@@ -67,6 +72,26 @@ enum class LayerMode { STACKED, SEPARATED, OUTLINE }
 
 enum class LayerKind { COLOR, BACKING }
 
+/** A rectangle of source pixels, with the top-left corner included. */
+data class PixelRect(val x: Int, val y: Int, val width: Int, val height: Int) : Serializable {
+    init { require(x >= 0 && y >= 0 && width >= MIN_SIDE && height >= MIN_SIDE) { "A region needs at least $MIN_SIDE × $MIN_SIDE pixels" } }
+
+    fun fits(size: RasterSize) = x.toLong() + width <= size.width && y.toLong() + height <= size.height
+
+    companion object {
+        const val MIN_SIDE = 4
+
+        /** The region spanned by two corners in any order, clamped to the image; null when it is too small. */
+        fun between(x0: Double, y0: Double, x1: Double, y1: Double, size: RasterSize): PixelRect? {
+            val left = kotlin.math.floor(minOf(x0, x1)).toInt().coerceIn(0, size.width)
+            val top = kotlin.math.floor(minOf(y0, y1)).toInt().coerceIn(0, size.height)
+            val right = kotlin.math.ceil(maxOf(x0, x1)).toInt().coerceIn(0, size.width)
+            val bottom = kotlin.math.ceil(maxOf(y0, y1)).toInt().coerceIn(0, size.height)
+            return if (right - left < MIN_SIDE || bottom - top < MIN_SIDE) null else PixelRect(left, top, right - left, bottom - top)
+        }
+    }
+}
+
 data class Settings(
     val background: Background = Background.AUTO,
     val manualRgb: Int = 0xffffff,
@@ -81,7 +106,14 @@ data class Settings(
     /** Backing color. Null selects the color that covers most of the exterior edge. */
     val backingRgb: Int? = null,
     /** Curve fitting tolerance in source pixels. Null uses the preset value. Ignored by REFERENCE. */
-    val fitError: Double? = null
+    val fitError: Double? = null,
+    /**
+     * Converts only this part of the image, exactly as if it had been cropped first. The canvas keeps
+     * the size of the source and the result stays in place, so the origin does not move.
+     */
+    val region: PixelRect? = null,
+    /** Rounds clear corners by up to this many source pixels. Null keeps them. Ignored by REFERENCE. */
+    val cornerRadius: Double? = null
 ) : Serializable {
     init {
         require(manualRgb in 0..0xffffff && alphaThreshold in 1..255)
@@ -89,6 +121,7 @@ data class Settings(
         require(maxColors in 1..64 && minPixels in 1..1_000_000 && simplify in 0.0..0.5)
         require(backingRgb == null || backingRgb in 0..0xffffff)
         require(fitError == null || fitError in MIN_FIT..MAX_FIT)
+        require(cornerRadius == null || cornerRadius in MIN_RADIUS..MAX_RADIUS)
     }
 
     val effectiveFitError get() = if (preset == Preset.REFERENCE) 0.0 else fitError ?: preset.fitError
@@ -96,6 +129,8 @@ data class Settings(
     companion object {
         const val MIN_FIT = 0.3
         const val MAX_FIT = 2.0
+        const val MIN_RADIUS = 0.5
+        const val MAX_RADIUS = 40.0
     }
 }
 
@@ -127,7 +162,9 @@ const val BACKING_ID = "backing"
 
 class Layer internal constructor(
     val rgb: Int, val mask: Mask, val rings: List<Ring>,
-    val kind: LayerKind = LayerKind.COLOR, id: String? = null, name: String? = null
+    val kind: LayerKind = LayerKind.COLOR, id: String? = null, name: String? = null,
+    /** Independent shapes cover each other. Never true for a conversion, only after editing. */
+    val overlapping: Boolean = false
 ) : Serializable {
     val hex = rgb.toString(16).padStart(6, '0')
     val id = id ?: if (kind == LayerKind.BACKING) BACKING_ID else "ink_$hex"
@@ -135,7 +172,7 @@ class Layer internal constructor(
     val components get() = rings.count { !it.hole }
     val isBacking get() = kind == LayerKind.BACKING
 
-    internal fun withRings(rings: List<Ring>) = Layer(rgb, mask, rings, kind, id, name)
+    internal fun withRings(rings: List<Ring>) = Layer(rgb, mask, rings, kind, id, name, overlapping)
 }
 
 class Snapshot internal constructor(
@@ -176,6 +213,7 @@ fun interface ProgressListener {
 
 class Converter(private val segmenter: Segmenter = Palette, private val tracer: Tracer = GridTracer) {
     fun convert(image: Raster, settings: Settings = Settings(), progress: ProgressListener = ProgressListener.NONE): Conversion {
+        settings.region?.let { return convertRegion(image, it, settings, progress) }
         val start = System.nanoTime()
         progress.onStage(Stage.SEGMENTING, 0.0)
         val source = if (settings.background == Background.CANVAS) image.flattened(settings.manualRgb) else image
@@ -214,14 +252,58 @@ class Converter(private val segmenter: Segmenter = Palette, private val tracer: 
         progress.onStage(Stage.FITTING, 0.0)
         val geometry = if (reference) traced else fitLayers(traced, size, labels, settings.effectiveFitError,
             EdgeSamples(source, labels, layers.map { it.rgb }, separation.background))
+        val rounded = if (reference || settings.cornerRadius == null) geometry else roundCorners(geometry, settings.cornerRadius, size)
         val ordered = when (settings.layerMode) {
-            LayerMode.SEPARATED -> geometry
-            LayerMode.STACKED -> geometry.filter { it.isBacking } + geometry.filter { !it.isBacking }
-            LayerMode.OUTLINE -> geometry.filter { it.isBacking }
+            LayerMode.SEPARATED -> rounded
+            LayerMode.STACKED -> rounded.filter { it.isBacking } + rounded.filter { !it.isBacking }
+            LayerMode.OUTLINE -> rounded.filter { it.isBacking }
         }
         val snapshot = Snapshot(image.metadata, settings, separation.background, frozen(ordered))
         return Conversion(snapshot, split - start, System.nanoTime() - split)
     }
+
+    private fun convertRegion(image: Raster, region: PixelRect, settings: Settings, progress: ProgressListener): Conversion {
+        val part = convert(image.cropped(region), settings.copy(region = null), progress)
+        val size = image.metadata.size
+        val layers = part.original.layers.map { layer ->
+            Layer(layer.rgb, Mask(layer.mask.bits.placed(region, size)), frozen(layer.rings.map { it.shifted(region.x, region.y) }),
+                layer.kind, layer.id, layer.name)
+        }
+        return part.copy(original = Snapshot(image.metadata, settings, part.original.backgroundRgb, frozen(layers)))
+    }
+
+    private fun roundCorners(layers: List<Layer>, radius: Double, size: RasterSize): List<Layer> {
+        val state = EditState(layers.map { EditableLayer(it.id, it.id, it.kind, it.name, it.rgb, visible = true, locked = false, rings = it.rings) })
+        val shapes = state.layers.flatMapTo(LinkedHashSet()) { DocumentCommands.shapesIn(it) }
+        val result = PathTools.run(state, shapes, PathTool.Round(radius), size).state
+        return layers.mapIndexed { i, layer -> layer.withRings(frozen(result.layers[i].rings)) }
+    }
+}
+
+internal fun Raster.cropped(region: PixelRect): Raster {
+    val size = metadata.size
+    require(region.fits(size)) { "The region lies outside the image" }
+    return Raster(Metadata(RasterSize(region.width, region.height), metadata.mime), IntArray(region.width * region.height) { i ->
+        this[(region.y + i / region.width) * size.width + region.x + i % region.width]
+    })
+}
+
+/** Moves a mask of [region] to its position in an image of [size]. */
+internal fun java.util.BitSet.placed(region: PixelRect, size: RasterSize): java.util.BitSet {
+    val out = java.util.BitSet(size.pixelCount.toInt())
+    var i = nextSetBit(0)
+    while (i >= 0) {
+        out.set((region.y + i / region.width) * size.width + region.x + i % region.width)
+        i = nextSetBit(i + 1)
+    }
+    return out
+}
+
+private fun Ring.shifted(dx: Int, dy: Int): Ring {
+    val by = Vec(dx.toDouble(), dy.toDouble())
+    fun move(p: Vec) = (p + by).rounded()
+    return Ring(nodes.map { Point(it.x + dx, it.y + dy) }, parent, hole,
+        segments.map { Segment(move(it.a), move(it.b), it.c1?.let(::move), it.c2?.let(::move)) })
 }
 
 // Composite partial and full transparency over an opaque color on a copy.

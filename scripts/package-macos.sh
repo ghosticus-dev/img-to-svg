@@ -1,6 +1,7 @@
 #!/bin/bash
 # Called by :desktop:portableZip from the repository root on macOS.
 set -euo pipefail
+version=${1:?missing release version}
 cpu=$(uname -m)
 case "$cpu" in
   arm64) arch=ARM64 ;;
@@ -15,6 +16,7 @@ stage="$work/stage"
 app=Img-to-SVG.app
 zip="Img-to-SVG-macOS-$arch.zip"
 mkdir "$stage"
+printf "Img-to-SVG %s (%s)\n" "$version" "$arch" > "$stage/VERSION.txt"
 ditto "desktop/build/compose/binaries/main/app/$app" "$stage/$app"
 cp desktop/build/notices/THIRD-PARTY-NOTICES.txt "$stage/"
 cp desktop/packaging/README-macOS.txt "$stage/README.txt"
@@ -42,6 +44,7 @@ test -s "$home/lib/modules"
 test -d "$home/legal"
 test -s "$out/THIRD-PARTY-NOTICES.txt"
 test -s "$out/README.txt"
+grep -Fx "Img-to-SVG $version ($arch)" "$out/VERSION.txt"
 plutil -lint "$contents/Info.plist"
 codesign --verify --deep --strict --verbose=2 "$out/$app"
 for binary in "$launcher" "$home/lib/server/libjvm.dylib"; do
@@ -78,6 +81,7 @@ env -u JAVA_HOME PATH=/usr/bin:/bin /usr/bin/time -l "$launcher" "${check_args[@
   exit 1
 }
 cat "$work/check/self-check.txt"
+grep -Fx "Img-to-SVG self-check $version" "$work/check/self-check.txt"
 grep -F 'RESULT: PASSED' "$work/check/self-check.txt"
 grep -F 'runtime inside the application folder' "$work/check/self-check.txt"
 if [[ "$cpu" == x86_64 ]]; then

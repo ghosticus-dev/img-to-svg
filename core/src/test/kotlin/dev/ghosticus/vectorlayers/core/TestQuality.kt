@@ -8,10 +8,10 @@ class TestQuality {
     private val ink = 0xff171521.toInt()
     private val gold = 0xfff5bf32.toInt()
 
-    private fun trace(preset: Preset, sample: (Int,Int) -> Int): Snapshot {
+    private fun trace(preset: Preset, minimum: Int = 2, sample: (Int,Int) -> Int): Snapshot {
         val data = IntArray(128*128) { sample(it%128,it/128) }
         val raster = Raster(Metadata(RasterSize(128,128)),data)
-        val settings = preset.settings().copy(background = Background.PRESERVE)
+        val settings = preset.settings().copy(background = Background.PRESERVE, minPixels = minimum)
         val result = Converter().convert(raster,settings).original
         for (layer in result.layers) for (ring in layer.rings) {
             val path = ring.flatten(0.01)
@@ -90,7 +90,7 @@ class TestQuality {
 
     @Test fun keepsGlintAndRemovesLowContrastSpeck() {
         for (preset in listOf(Preset.CLEAN,Preset.BALANCED,Preset.DETAILED)) {
-            val output = trace(preset) { x,y ->
+            fun output(minimum: Int) = trace(preset, minimum) { x,y ->
                 when {
                     x == 18 && y == 18 -> -1
                     x in 82..99 && y in 82..99 -> 0xff2d292e.toInt()
@@ -98,8 +98,10 @@ class TestQuality {
                     else -> ink
                 }
             }
-            assertTrue(output.layers.single { it.rgb == 0xffffff }.mask[18*128+18])
-            assertTrue(output.layers.single { it.rgb == ink and 0xffffff }.mask[26*128+26])
+            // Minimum Feature Size 1 keeps a one-pixel glint; the default of 2 removes it (Phase IV).
+            assertTrue(output(1).layers.single { it.rgb == 0xffffff }.mask[18*128+18])
+            assertTrue(output(1).layers.single { it.rgb == ink and 0xffffff }.mask[26*128+26])
+            assertTrue(output(2).layers.none { it.rgb == 0xffffff })
         }
     }
 

@@ -60,11 +60,11 @@ fun Ring.flatten(tolerance: Double): List<Vec> {
 
 // Least squares with fixed end tangents. Parameterize by filtered arc length
 // to avoid giving diagonal runs disproportionately long handles.
-internal fun fitChain(raw: List<Vec>, error: Double, closed: Boolean, samples: EdgeSamples): List<Segment> {
+internal fun fitChain(raw: List<Vec>, error: Double, closed: Boolean, shift: (Vec,Vec) -> Vec): List<Segment> {
     val n = raw.lastIndex
     if ((raw.last()-raw.first()).length() == n.toDouble()) return listOf(Segment(raw.first(),raw.last()))
     val result = mutableListOf<Segment>()
-    val offsets = raw.zipWithNext(samples::shift)
+    val offsets = raw.zipWithNext(shift)
     fun refined(i: Int): Vec {
         if (!closed && (i <= 0 || i >= n)) return raw[i.coerceIn(0,n)]
         val j = (i+n)%n

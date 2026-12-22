@@ -5,10 +5,12 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import dev.ghosticus.vectorlayers.core.Metadata
 import dev.ghosticus.vectorlayers.core.PathGeometry
 import dev.ghosticus.vectorlayers.core.PathSink
 import dev.ghosticus.vectorlayers.core.Raster
 import dev.ghosticus.vectorlayers.core.Ring
+import dev.ghosticus.vectorlayers.core.model.RasterSize
 import dev.ghosticus.vectorlayers.core.project.Project
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
@@ -23,10 +25,10 @@ import org.jetbrains.skia.Surface
 import java.util.IdentityHashMap
 import org.jetbrains.skia.Path as SkiaPath
 
-/** Desktop adapters for [PathGeometry]: the geometry the SVG writer emits, as even-odd Compose or Skia paths. */
+/** Desktop adapters for [PathGeometry]: the geometry the SVG writer emits, as non-zero Compose or Skia paths. */
 object Geometry {
     fun composePath(rings: List<Ring>): Path = Path().apply {
-        fillType = PathFillType.EvenOdd
+        fillType = PathFillType.NonZero
         PathGeometry.emit(rings, object : PathSink {
             override fun moveTo(x: Double, y: Double) = this@apply.moveTo(x.toFloat(), y.toFloat())
             override fun lineTo(x: Double, y: Double) = this@apply.lineTo(x.toFloat(), y.toFloat())
@@ -37,7 +39,7 @@ object Geometry {
     }
 
     fun skiaPath(rings: List<Ring>): SkiaPath = SkiaPath().apply {
-        fillMode = PathFillMode.EVEN_ODD
+        fillMode = PathFillMode.WINDING
         PathGeometry.emit(rings, object : PathSink {
             override fun moveTo(x: Double, y: Double) { this@apply.moveTo(x.toFloat(), y.toFloat()) }
             override fun lineTo(x: Double, y: Double) { this@apply.lineTo(x.toFloat(), y.toFloat()) }
@@ -54,13 +56,32 @@ class PathCache {
     private val cache = IdentityHashMap<List<Ring>, Path>()
 
     @Synchronized
-    fun get(rings: List<Ring>): Path = cache.getOrPut(rings) { Geometry.composePath(rings) }
+    fun get(rings: List<Ring>): Path {
+        // Previews create new geometry for every frame; do not keep it all.
+        if (cache.size > LIMIT) cache.clear()
+        return cache.getOrPut(rings) { Geometry.composePath(rings) }
+    }
 
     @Synchronized
     fun clear() = cache.clear()
+
+    private companion object { const val LIMIT = 400 }
 }
 
 object Images {
+    /** Marks the pixels of [mask] with a translucent striped tint, at up to [maxSide] pixels per side. */
+    fun tint(mask: java.util.BitSet, w: Int, h: Int, rgb: Int, maxSide: Int = 1600): ImageBitmap {
+        val step = maxOf(1, (maxOf(w, h) + maxSide - 1) / maxSide)
+        val tw = (w + step - 1) / step
+        val th = (h + step - 1) / step
+        val pixels = IntArray(tw * th) { i ->
+            val x = i % tw
+            val y = i / tw
+            if (mask[y * step * w + x * step]) (if ((x + y) / 6 % 2 == 0) 0xa0 else 0x60) shl 24 or rgb else 0
+        }
+        return preview(Raster(Metadata(RasterSize(tw, th)), pixels))
+    }
+
     /** A displayable image of decoded pixels (unpremultiplied ARGB). */
     fun preview(raster: Raster): ImageBitmap {
         val w = raster.metadata.size.width

@@ -9,18 +9,18 @@ private val linear = DoubleArray(256) {
 }
 
 // Squared Euclidean distance in OKLab, with lightness scaled to 0..100.
-private class Color(val rgb: Int) {
+internal class Lab(val rgb: Int) {
     private val r = linear[rgb shr 16]
     private val g = linear[rgb shr 8 and 255]
     private val b = linear[rgb and 255]
     private val l = Math.cbrt(.4122214708*r + .5363325363*g + .0514459929*b)
     private val m = Math.cbrt(.2119034982*r + .6806995451*g + .1073969566*b)
     private val s = Math.cbrt(.0883024619*r + .2817188376*g + .6299787005*b)
-    private val light = .2104542553*l + .793617785*m - .0040720468*s
-    private val red = 1.9779984951*l - 2.428592205*m + .4505937099*s
-    private val yellow = .0259040371*l + .7827717662*m - .808675766*s
+    val light = .2104542553*l + .793617785*m - .0040720468*s
+    val red = 1.9779984951*l - 2.428592205*m + .4505937099*s
+    val yellow = .0259040371*l + .7827717662*m - .808675766*s
     val brightness = r + g + b
-    fun distance(other: Color): Double {
+    fun distance(other: Lab): Double {
         val x = light - other.light
         val y = red - other.red
         val z = yellow - other.yellow
@@ -28,7 +28,7 @@ private class Color(val rgb: Int) {
     }
 }
 
-private fun key(rgb: Int) =
+internal fun key(rgb: Int) =
     ((rgb shr 9) and 0x7c00) or ((rgb shr 6) and 0x3e0) or ((rgb shr 3) and 31)
 
 internal fun rgbDistance(a: Int, b: Int): Int {
@@ -38,7 +38,7 @@ internal fun rgbDistance(a: Int, b: Int): Int {
     return r*r + g*g + blue*blue
 }
 
-private class Bin {
+internal class Bin {
     var count = 0
     var flat = 0
     var isolatedAccent = false
@@ -51,13 +51,13 @@ private class Bin {
         g += rgb shr 8 and 255
         b += rgb and 255
     }
-    fun color(): Color {
+    fun color(): Lab {
         fun avg(sum: Int) = (sum + count / 2) / count
-        return Color((avg(r) shl 16) or (avg(g) shl 8) or avg(b))
+        return Lab((avg(r) shl 16) or (avg(g) shl 8) or avg(b))
     }
 }
 
-private inline fun neighbors(i: Int, width: Int, n: Int, visit: (Int) -> Unit) {
+internal inline fun neighbors(i: Int, width: Int, n: Int, visit: (Int) -> Unit) {
     if (i % width > 0) visit(i - 1)
     if (i % width < width - 1) visit(i + 1)
     if (i >= width) visit(i - width)
@@ -92,6 +92,31 @@ internal fun profile(image: Raster): RasterProfile {
     return RasterProfile(maxOf(w,h) <= 256,noisy,compressed)
 }
 
+private fun crispDetail(labels: IntArray, i: Int, w: Int, n: Int): Boolean {
+    var other = Int.MIN_VALUE
+    var clean = true
+    neighbors(i, w, n) { j ->
+        if (labels[j] != labels[i]) {
+            if (other == Int.MIN_VALUE) other = labels[j] else if (other != labels[j]) clean = false
+        }
+    }
+    return clean && other != Int.MIN_VALUE
+}
+
+/** Whether pixel [i] can be read as a mixture of two colors that have flat areas within three pixels. */
+private fun edgeBlend(image: Raster, labels: IntArray, flat: BitSet, i: Int, w: Int, colors: List<Lab>, background: Int?): Boolean {
+    val near = LinkedHashSet<Int>()
+    val h = labels.size/w
+    for (row in maxOf(0,i/w-3)..minOf(h-1,i/w+3)) for (col in maxOf(0,i%w-3)..minOf(w-1,i%w+3)) {
+        val j = row*w+col
+        if (labels[j] < 0) background?.let(near::add) else if (flat[j]) near.add(colors[labels[j]].rgb)
+    }
+    near.add(colors.minBy { it.brightness }.rgb)
+    val rgb = image[i] and 0xffffff
+    val list = near.toList()
+    return list.indices.any { a -> (a+1 until list.size).any { b -> nearMix(rgb,list[a],list[b]) } }
+}
+
 object Palette : Segmenter {
     override fun separate(image: Raster, settings: Settings): Separation {
         val size = image.metadata.size
@@ -102,7 +127,6 @@ object Palette : Segmenter {
         val labels = IntArray(n) { i ->
             if (image[i] ushr 24 < settings.alphaThreshold) -1 else image[i] and 0xffffff
         }
-        fun border(i: Int) = i < w || i >= n-w || i % w == 0 || i % w == w-1
         val bins = arrayOfNulls<Bin>(32768)
         fun add(rgb: Int): Bin {
             val k = key(rgb)
@@ -110,37 +134,13 @@ object Palette : Segmenter {
             bin.add(rgb)
             return bin
         }
-        var perimeter = 0
-        for (i in labels.indices) if (border(i)) {
-            perimeter++
-            if (labels[i] >= 0) add(labels[i])
-        }
-        val dominant = bins.filterNotNull().maxByOrNull { it.count }
-        val background = when (settings.background) {
-            Background.PRESERVE, Background.CANVAS -> null
-            Background.MANUAL -> Color(settings.manualRgb)
-            Background.AUTO -> dominant?.takeIf { it.count * 2 > perimeter }?.color()
-        }
         val queue = IntArray(n)
-        if (background != null) {
-            var end = 0
-            val tolerance = settings.backgroundTolerance
-            fun enqueue(i: Int) {
-                val rgb = labels[i]
-                if (rgb >= 0 && (rgb == background.rgb ||
-                        tolerance > 0 && background.distance(Color(rgb)) <= tolerance*tolerance)) {
-                    labels[i] = -1
-                    queue[end++] = i
-                }
-            }
-            for (i in labels.indices) if (border(i)) enqueue(i)
-            var head = 0
-            while (head < end) neighbors(queue[head++], w, n, ::enqueue)
-        }
+        val removed = detectBackground(image, settings)
+        val background = removed.rgb?.let(::Lab)
+        for (i in labels.indices) if (removed.mask[i]) labels[i] = -1
 
         // Favor samples from flat interiors. Also accept isolated, contrasting
         // dots surrounded by a single color, and thin lines with equal neighbors.
-        bins.fill(null)
         val seeds = BitSet(n)
         for (i in labels.indices) {
             val rgb = labels[i]
@@ -161,17 +161,20 @@ object Palette : Segmenter {
                 i >= w && i+w < n && i%w > 0 && i%w < w-1 &&
                 ((labels[i-1] == rgb && labels[i+1] == rgb && labels[i-w] == labels[i+w]) ||
                     (labels[i-w] == rgb && labels[i+w] == rgb && labels[i-1] == labels[i+1]))
-            if (same == total || (quality == null && same >= 2 && n <= 4096) ||
+            // Every neighbor is exactly this color or exactly one other: a small crisp detail, not a blend.
+            val crisp = quality != null && !degraded && same > 0 && crispDetail(labels, i, w, n)
+            if (crisp || same == total || (quality == null && same >= 2 && n <= 4096) ||
                 (uniform && same == 0) || (same >= 2 && total < 4) || thin) {
                 if (quality != null && uniform && last < 0) bin.isolatedAccent = true
                 if (uniform && last >= 0 && rgbDistance(rgb,last) > 30000)
                     bin.isolatedAccent = true
+                if (crisp) neighbors(i, w, n) { j -> if (labels[j] >= 0 && rgbDistance(rgb,labels[j]) > 30000) bin.isolatedAccent = true }
                 bin.flat++
                 seeds.set(i)
             }
         }
         val ranked = bins.filterNotNull().sortedWith(compareByDescending<Bin> { it.flat }.thenByDescending { it.count })
-        val colors = mutableListOf<Color>()
+        val colors = mutableListOf<Lab>()
         val distance = settings.colorTolerance * settings.colorTolerance
         for (bin in ranked) {
             if (colors.size == settings.maxColors) break
@@ -187,12 +190,28 @@ object Palette : Segmenter {
             val color = bin.color()
             if (colors.none { it.distance(color) <= distance || rgbDistance(it.rgb,color.rgb) < distance*40 }) colors.add(color)
         }
+        if (quality != null) for (rgb in unexplained(image, labels, seeds, colors.map { it.rgb }, background?.rgb,
+            settings.maxColors - colors.size, quality.compressed)) {
+            val color = Lab(rgb)
+            if (colors.none { it.distance(color) <= distance }) colors.add(color)
+        }
         val lookup = IntArray(bins.size) { k ->
             val sample = bins[k]?.color()
             if (sample == null) -1 else colors.indices.minBy { colors[it].distance(sample) }
         }
         for (i in labels.indices) if (labels[i] >= 0) labels[i] = lookup[key(labels[i])]
         val darkest = colors.indices.minByOrNull { colors[it].brightness } ?: return Separation(background?.rgb, emptyMap())
+        // Narrow solid details have no fully flat sample. Let well-matched patches vouch for their color.
+        val flat = if (quality != null) seeds.clone() as BitSet else seeds
+        if (quality != null) for (i in labels.indices) {
+            if (labels[i] < 0 || flat[i] || i < w || i >= n-w || i % w == 0 || i % w == w-1) continue
+            // An exact match in a clean source is a detail of two or more pixels, not noise.
+            val residual = rgbDistance(image[i] and 0xffffff, colors[labels[i]].rgb)
+            if ((residual < 1200 && alike(image, i, w) >= 6 || !degraded && residual <= 12) &&
+                (maxOf(0,i/w-3)..minOf(size.height-1,i/w+3)).none { row -> (maxOf(0,i%w-3)..minOf(w-1,i%w+3)).any { col ->
+                    flat[row*w+col] && labels[row*w+col] == labels[i] } } &&
+                !edgeBlend(image,labels,flat,i,w,colors,background?.rgb)) seeds.set(i)
+        }
         // Mixed edge samples often match unrelated inks elsewhere in the
         // illustration. Reclassify against nearby interior samples only.
         for (i in labels.indices) {
@@ -202,17 +221,30 @@ object Palette : Segmenter {
             val y = i / w
             var best = Int.MAX_VALUE
             var choice = labels[i]
+            var nearby = 0L
             for (row in maxOf(0,y-3)..minOf(size.height-1,y+3)) {
                 for (col in maxOf(0,x-3)..minOf(w-1,x+3)) {
                     val j = row*w+col
                     if (!seeds[j]) continue
                     val candidate = labels[j]
+                    nearby = nearby or (1L shl candidate)
                     val cost = rgbDistance(rgb,colors[candidate].rgb) +
                         32*((row-y)*(row-y)+(col-x)*(col-x))
                     if (cost < best) {
                         best = cost
                         choice = candidate
                     }
+                }
+            }
+            // A stroke narrower than two pixels is mostly partial coverage. Paint its crest with the
+            // ink that explains the blend, even where the pixel itself is closer to the background.
+            if (quality != null && background != null && settings.background == Background.AUTO && ridge(image,i,w) &&
+                rgbDistance(image[i-2*w] and 0xffffff,background.rgb).coerceAtMost(rgbDistance(image[i-2] and 0xffffff,background.rgb)) < 900) {
+                var ink = coveringInk(rgb,background.rgb,colors) { nearby shr it and 1L != 0L }
+                if (ink < 0) ink = coveringInk(rgb,background.rgb,colors) { true }
+                if (ink >= 0) {
+                    labels[i] = ink
+                    continue
                 }
             }
             // A one-pixel ink line may have no interior sample of its own.
@@ -252,7 +284,13 @@ object Palette : Segmenter {
         }
         for (i in labels.indices) if (labels[i] == -2) labels[i] = -1
         if (settings.preset != Preset.REFERENCE) {
-            refine(labels, w, queue, colors.map { it.rgb }, settings, image, requireNotNull(quality), background?.rgb)
+            val inks = colors.map { it.rgb }
+            // Compression noise looks like one-pixel steps along every edge.
+            if (!degraded) bridgeHairlines(labels, w, inks, image, background?.rgb)
+            refine(labels, w, queue, inks, settings, image, requireNotNull(quality), background?.rgb)
+            // Compression noise looks like one-pixel steps along every edge.
+            if (!degraded) bridgeHairlines(labels, w, inks, image, background?.rgb)
+            enforceMinimum(labels, w, queue, inks, settings.minPixels)
         } else if (settings.minPixels > 1) {
             // Remove dithering between similar inks without blurring contrasting boundaries.
             val votes = IntArray(colors.size)
