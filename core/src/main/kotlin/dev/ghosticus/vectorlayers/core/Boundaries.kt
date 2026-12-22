@@ -3,12 +3,19 @@ package dev.ghosticus.vectorlayers.core
 import dev.ghosticus.vectorlayers.core.model.RasterSize
 import kotlin.math.*
 
-private class Chain(val grid: List<Vec>, error: Double, closed: Boolean, samples: EdgeSamples, circle: List<Segment>?) {
-    var curves = circle ?: fitChain(grid,error,closed,samples)
-    var exact = false
+private class Chain(val grid: List<Vec>, private val error: Double, private val closed: Boolean, samples: EdgeSamples, circle: List<Segment>?) {
+    var curves = circle ?: fitChain(grid,error,closed,samples::shift)
+    private var level = 0
+
+    // A conflict first retries a tight fit without coverage offsets, which stays
+    // within half a pixel of the grid. Only a second conflict restores the staircase.
+    fun retreat() {
+        if (level++ == 0) curves = fitChain(grid,min(error*.5,.4),closed) { _,_ -> Vec(0.0,0.0) }
+        else restore()
+    }
+
     fun restore() {
-        if (exact) return
-        exact = true
+        level = 2
         curves = buildList {
             var from = grid.first()
             for (i in 1..grid.lastIndex) {
@@ -90,7 +97,7 @@ internal fun fitLayers(layers: List<Layer>, size: RasterSize, labels: ByteArray,
 
     // Check each unique boundary once. On conflict roll back only implicated
     // chains, including their reversed uses. Never publish a partially repaired mesh.
-    repeat(5) { pass ->
+    repeat(7) { pass ->
         val bad = mutableSetOf<Chain>()
         val index = EdgeIndex<Chain>()
         for (chain in chains.values) {
@@ -123,7 +130,7 @@ internal fun fitLayers(layers: List<Layer>, size: RasterSize, labels: ByteArray,
             layer.withRings(frozen(rings))
         }
         if (bad.isEmpty()) return output
-        if (pass == 3) chains.values.forEach { it.restore() } else bad.forEach { it.restore() }
+        if (pass == 5) chains.values.forEach { it.restore() } else bad.forEach { it.retreat() }
     }
     error("Unable to validate shared geometry")
 }

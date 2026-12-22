@@ -123,5 +123,7 @@ internal fun nearMix(pixel: Int, a: Int, b: Int): Boolean {
     val length2 = rgbDistance(a,b).toDouble()
     if (length2 < 2500) return false
     val t = (aa+length2-bb)/(2*length2)
-    return t in 0.10..0.90 && aa-t*t*length2 < 1500
+    // Allow about ten levels around either color, so strongly contrasting pairs keep a wide range.
+    val margin = minOf(0.10,10/kotlin.math.sqrt(length2))
+    return t in margin..1-margin && aa-t*t*length2 < 1500
 }

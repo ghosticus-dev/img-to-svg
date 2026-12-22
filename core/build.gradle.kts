@@ -24,6 +24,15 @@ tasks.register<JavaExec>("adaptiveBenchmark") {
     args(providers.gradleProperty("runName").getOrElse("candidate"))
 }
 
+// Phase IV corpus: -PrunName=<folder> writes metrics and renders to fixtures/outputs/iv/<folder>.
+tasks.register<JavaExec>("phaseIVBenchmark") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.ghosticus.vectorlayers.core.PhaseIVBenchmarkKt")
+    workingDir = rootDir
+    maxHeapSize = "512m"
+    args("fixtures/outputs/iv/" + providers.gradleProperty("runName").getOrElse("candidate"))
+}
+
 tasks.register<JavaExec>("preview") {
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("dev.ghosticus.vectorlayers.core.TestPreviewKt")
