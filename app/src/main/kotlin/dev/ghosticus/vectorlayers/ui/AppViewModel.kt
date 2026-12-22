@@ -22,7 +22,13 @@ import dev.ghosticus.vectorlayers.core.LayerMode
 import dev.ghosticus.vectorlayers.core.edit.AnchorMode
 import dev.ghosticus.vectorlayers.core.edit.AnchorRef
 import dev.ghosticus.vectorlayers.core.edit.BooleanOps
+import dev.ghosticus.vectorlayers.core.edit.DocumentCommands
 import dev.ghosticus.vectorlayers.core.edit.GeometryCommandResult
+import dev.ghosticus.vectorlayers.core.edit.LayerResult
+import dev.ghosticus.vectorlayers.core.edit.PathTool
+import dev.ghosticus.vectorlayers.core.edit.PathToolResult
+import dev.ghosticus.vectorlayers.core.edit.PathTools
+import dev.ghosticus.vectorlayers.core.edit.ShapeRef
 import dev.ghosticus.vectorlayers.core.edit.GeometryCommands
 import dev.ghosticus.vectorlayers.core.edit.GeometryValidator
 import dev.ghosticus.vectorlayers.core.edit.ValidationIssue
@@ -283,6 +289,8 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     // ---- Interactive Vector Editing (Phase III) ----
     var editTool by mutableStateOf(EditTool.INSPECT)
     var selectedShapes by mutableStateOf<Set<Int>>(emptySet())
+    /** While on, tapping shapes adds or removes them instead of replacing the selection. */
+    var selectSeveral by mutableStateOf(false)
     var selectedHole by mutableStateOf<Int?>(null)
     var selectedAnchors by mutableStateOf<Set<AnchorRef>>(emptySet())
     var selectedSegment by mutableStateOf<Pair<Int, Int>?>(null)
@@ -362,8 +370,9 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         }
     }
 
-    fun undo() { if (session?.undo() == true) commit() }
-    fun redo() { if (session?.redo() == true) commit() }
+    // Contour numbers may mean other shapes after a step in history, so the selection is dropped.
+    fun undo() { if (session?.undo() == true) { clearSelection(); commit() } }
+    fun redo() { if (session?.redo() == true) { clearSelection(); commit() } }
 
     fun resetToOriginal() {
         val s = session ?: return
@@ -545,6 +554,72 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
             clearSelection()
             selectedLayerId = targetId
             say("Moved shapes to layer")
+        }
+    }
+
+    fun selectAllShapes() {
+        val layer = selectedLayerId?.let { project?.state?.layer(it) } ?: return
+        selectedHole = null
+        selectedShapes = layer.rings.indices.filter { !layer.rings[it].hole }.toSet()
+    }
+
+    // ---- Layers and paths, through the same document commands as the desktop ----
+    fun suggestedLayerName(): String = project?.state?.let { DocumentCommands.uniqueName(it, "New layer") } ?: "New layer"
+
+    fun addLayer(name: String) {
+        val p = project ?: return
+        applyLayers(DocumentCommands.addLayer(p.state, name, 0x7b776e, selectedLayerId, p.original.layers.mapTo(HashSet()) { it.id }))
+    }
+
+    /** Merges a layer into the color layer below it, keeping every shape and the lower layer's name and color. */
+    fun mergeDown(id: String) {
+        val p = project ?: return
+        val at = p.state.layers.indexOfFirst { it.id == id }
+        val below = p.state.layers.getOrNull(at - 1)?.takeIf { !it.isBacking } ?: return say("There is no color layer below to merge with.")
+        if (applyLayers(DocumentCommands.mergeLayers(p.state, setOf(id, below.id), below.name, below.rgb))) say("Merged into “${below.name}”. Undo separates them.")
+    }
+
+    private fun applyLayers(result: LayerResult): Boolean {
+        when (result) {
+            is LayerResult.Rejected -> { say(result.reason); return false }
+            is LayerResult.Ready -> {
+                if (session?.apply(result.edit) != EditResult.Applied) return false
+                clearSelection()
+                commit()
+                result.layerId?.let { selectedLayerId = it }
+                return true
+            }
+        }
+    }
+
+    /** Shapes a path tool works on: the selected ones, or the whole active layer. */
+    private fun refineTargets(state: EditState): Set<ShapeRef> {
+        val layer = selectedLayerId?.let { state.layer(it) } ?: return emptySet()
+        return if (selectedShapes.isEmpty()) DocumentCommands.shapesIn(layer) else selectedShapes.mapTo(LinkedHashSet()) { ShapeRef(layer.id, it) }
+    }
+
+    /** Shows [tool]'s effect on the canvas without changing the project. Returns node counts, or null with a message in [refineProblem]. */
+    suspend fun previewTool(tool: PathTool): PathToolResult? {
+        val p = project ?: return null
+        val size = projectSize() ?: return null
+        val refs = refineTargets(p.state)
+        val outcome = withContext(Dispatchers.Default) { runCatching { PathTools.run(p.state, refs, tool, size) } }
+        refineProblem = outcome.exceptionOrNull()?.message
+        previewState = outcome.getOrNull()?.state
+        return outcome.getOrNull()
+    }
+    var refineProblem by mutableStateOf<String?>(null)
+        private set
+
+    fun applyTool(tool: PathTool) {
+        val p = project ?: return
+        val size = projectSize() ?: return
+        val refs = refineTargets(p.state)
+        val before = PathTools.nodeCount(p.state, refs)
+        if (applyCommand(PathTools.apply(p.state, refs, tool, size, projectLayerMode()))) {
+            selectedAnchors = emptySet()
+            selectedSegment = null
+            say("$before → ${PathTools.nodeCount(project!!.state, refs)} nodes. Undo restores the paths.")
         }
     }
 

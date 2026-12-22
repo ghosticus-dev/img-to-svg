@@ -31,7 +31,11 @@ class PathCache {
     private val cache = IdentityHashMap<List<Ring>, Path>()
 
     @Synchronized
-    fun get(rings: List<Ring>): Path = cache.getOrPut(rings) { Geometry.path(rings) }
+    fun get(rings: List<Ring>): Path {
+        // Previews create new geometry for every frame; do not keep it all.
+        if (cache.size > 400) cache.clear()
+        return cache.getOrPut(rings) { Geometry.path(rings) }
+    }
 
     @Synchronized
     fun clear() = cache.clear()

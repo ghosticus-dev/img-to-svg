@@ -254,9 +254,9 @@ private fun SettingsForm(vm: AppViewModel, image: ImportedImage, enabled: Boolea
                     help = "Higher merges similar shades into one layer.")
                 LabeledSlider("Maximum colors", o.maxColors.toFloat(), 2f..64f, { it.roundToInt().toString() },
                     { update(o.copy(maxColors = it.roundToInt())) }, steps = 61)
-                LabeledSlider("Minimum feature size", o.minPixels.toFloat(), 1f..64f, { "${it.roundToInt()} px" },
+                LabeledSlider("Minimum feature size", o.minPixels.toFloat(), 1f..64f, { if (it.roundToInt() <= 1) "Off" else "${it.roundToInt()} px²" },
                     { update(o.copy(minPixels = it.roundToInt())) },
-                    help = "Removes specks smaller than this. Keep it low to preserve small details.")
+                    help = "Areas of one color with fewer pixels than this join their surroundings. 4 px² is a 2 × 2 dot.")
                 if (o.preset == Preset.REFERENCE) {
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {

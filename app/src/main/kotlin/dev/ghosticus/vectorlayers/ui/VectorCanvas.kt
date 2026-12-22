@@ -143,8 +143,8 @@ fun VectorCanvas(
                                     val holeHit = hitTestHole(layer.rings, imgPt)
                                     val shapeHit = hitTestShape(layer.rings, imgPt, tol)
                                     when {
-                                        holeHit != null -> v.selectHole(holeHit)
-                                        shapeHit != null -> v.selectShape(shapeHit, additive = false)
+                                        holeHit != null && !v.selectSeveral -> v.selectHole(holeHit)
+                                        shapeHit != null -> v.selectShape(shapeHit, additive = v.selectSeveral)
                                         else -> v.clearSelection()
                                     }
                                 }

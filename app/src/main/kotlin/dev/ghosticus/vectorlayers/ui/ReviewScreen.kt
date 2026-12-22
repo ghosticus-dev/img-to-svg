@@ -2,6 +2,13 @@
 
 package dev.ghosticus.vectorlayers.ui
 
+import kotlinx.coroutines.delay
+import dev.ghosticus.vectorlayers.core.edit.PathToolResult
+import dev.ghosticus.vectorlayers.core.edit.PathTool
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -40,6 +47,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -182,7 +190,11 @@ private fun MobileEditorBar(vm: AppViewModel, project: Project) {
                 if (locked) {
                     Text("Layer is locked", style = MaterialTheme.typography.labelMedium)
                 } else if (layer != null) {
+                    FilterChip(selected = vm.selectSeveral, onClick = { vm.selectSeveral = !vm.selectSeveral }, label = { Text("Select several") })
+                    OutlinedButton(onClick = { vm.selectAllShapes() }) { Text("All") }
+                    RefineMenu(vm)
                     if (vm.selectedShapes.isNotEmpty()) {
+                        if (!layer.isBacking) MoveMenu(vm, project, layer)
                         OutlinedButton(onClick = { vm.moveSelectedShapesBy(-2.0, 0.0) }) { Text("←") }
                         OutlinedButton(onClick = { vm.moveSelectedShapesBy(2.0, 0.0) }) { Text("→") }
                         OutlinedButton(onClick = { vm.moveSelectedShapesBy(0.0, -2.0) }) { Text("↑") }
@@ -246,9 +258,73 @@ private fun MobileEditorBar(vm: AppViewModel, project: Project) {
 }
 
 @Composable
+private fun MoveMenu(vm: AppViewModel, project: Project, layer: EditableLayer) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { open = true }) { Text("Move to…") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            val targets = project.state.layers.asReversed().filter { !it.isBacking && it.id != layer.id }
+            targets.forEach { target ->
+                DropdownMenuItem(text = { Text(target.name) }, leadingIcon = { Swatch(target.rgb, size = 20.dp) }, enabled = !target.locked,
+                    onClick = { open = false; vm.moveSelectedShapesToLayer(target.id) })
+            }
+            if (targets.isEmpty()) DropdownMenuItem(text = { Text("Add a layer first") }, enabled = false, onClick = {})
+        }
+    }
+}
+
+private enum class RefineKind(val label: String, val help: String) {
+    SIMPLIFY("Simplify", "Fewer nodes. Corners and holes stay."),
+    SMOOTH("Smooth", "Evens out bumps. Corners and the number of nodes stay."),
+    ROUND("Round corners", "Replaces sharp corners with arcs.")
+}
+
+/** Path tools for the selected shapes, or the whole layer when none is selected. */
+@Composable
+private fun RefineMenu(vm: AppViewModel) {
+    var open by remember { mutableStateOf(false) }
+    var kind by remember { mutableStateOf<RefineKind?>(null) }
+    Box {
+        OutlinedButton(onClick = { open = true }) { Text("Refine…") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            RefineKind.entries.forEach { k -> DropdownMenuItem(text = { Text(k.label) }, onClick = { open = false; kind = k }) }
+        }
+    }
+    kind?.let { k -> RefineDialog(vm, k) { kind = null } }
+}
+
+@Composable
+private fun RefineDialog(vm: AppViewModel, kind: RefineKind, onDismiss: () -> Unit) {
+    var amount by remember { mutableFloatStateOf(when (kind) { RefineKind.SIMPLIFY -> 1f; RefineKind.SMOOTH -> .5f; RefineKind.ROUND -> 4f }) }
+    val tool = when (kind) {
+        RefineKind.SIMPLIFY -> PathTool.Simplify(amount.toDouble())
+        RefineKind.SMOOTH -> PathTool.Smooth(amount.toDouble())
+        RefineKind.ROUND -> PathTool.Round(amount.toDouble())
+    }
+    var result by remember { mutableStateOf<PathToolResult?>(null) }
+    LaunchedEffect(tool) { delay(60); result = vm.previewTool(tool) }
+    DisposableEffect(Unit) { onDispose { vm.cancelDrag() } }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(kind.label) },
+        text = {
+            Column {
+                Hint(kind.help + if (vm.selectedShapes.isEmpty()) " Works on the whole layer." else " Works on the selected shapes.")
+                when (kind) {
+                    RefineKind.SIMPLIFY -> LabeledSlider("Strength", amount, 0.1f..5f, { "%.1f px".format(it) }, { amount = it })
+                    RefineKind.SMOOTH -> LabeledSlider("Strength", amount, 0.05f..1f, { "%.0f%%".format(it * 100) }, { amount = it })
+                    RefineKind.ROUND -> LabeledSlider("Radius", amount, 0.5f..40f, { "%.1f px".format(it) }, { amount = it })
+                }
+                Text(vm.refineProblem ?: result?.let { if (it.changedContours == 0) "Nothing changes at this setting." else "${it.nodesBefore} → ${it.nodesAfter} nodes" } ?: "Calculating…")
+            }
+        },
+        confirmButton = { TextButton(onClick = { vm.applyTool(tool); onDismiss() }, enabled = (result?.changedContours ?: 0) > 0) { Text("Apply") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+
+@Composable
 private fun LayerPanel(vm: AppViewModel, project: Project, modifier: Modifier) {
     var recoloring by rememberSaveable { mutableStateOf<String?>(null) }
     var renaming by rememberSaveable { mutableStateOf<String?>(null) }
+    var adding by rememberSaveable { mutableStateOf(false) }
     val layers = project.state.layers
     Column(modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -257,7 +333,8 @@ private fun LayerPanel(vm: AppViewModel, project: Project, modifier: Modifier) {
             Text("Layers", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.width(8.dp))
             Text("${layers.count { it.visible }} of ${layers.size} shown · top to bottom", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            IconButton(onClick = { adding = true }) { Icon(AppIcons.Add, contentDescription = "Add layer") }
         }
         LazyColumn(Modifier.fillMaxSize()) {
             val ordered = layers.asReversed()
@@ -271,6 +348,7 @@ private fun LayerPanel(vm: AppViewModel, project: Project, modifier: Modifier) {
             }
         }
     }
+    if (adding) TextInputDialog("New layer", vm.suggestedLayerName(), "Add", onDismiss = { adding = false }) { vm.addLayer(it); adding = false }
     recoloring?.let { id ->
         val layer = project.state.layer(id)
         if (layer == null) recoloring = null else ColorPickerDialog("Color of ${layer.name}", layer.rgb,
@@ -355,6 +433,9 @@ private fun LayerRow(vm: AppViewModel, project: Project, layer: EditableLayer, i
                     DropdownMenuItem(text = { Text("Move down") }, leadingIcon = { Icon(AppIcons.Down, null) },
                         enabled = unlocked && index > floor,
                         onClick = { menu = false; vm.edit(LayerEdit.Move(layer.id, -1)) })
+                    DropdownMenuItem(text = { Text("Merge with layer below") }, leadingIcon = { Icon(AppIcons.Layers, null) },
+                        enabled = unlocked && index > floor,
+                        onClick = { menu = false; vm.mergeDown(layer.id) })
                 }
                 DropdownMenuItem(text = { Text("Delete layer") }, leadingIcon = { Icon(AppIcons.Delete, null) }, enabled = unlocked,
                     onClick = {
