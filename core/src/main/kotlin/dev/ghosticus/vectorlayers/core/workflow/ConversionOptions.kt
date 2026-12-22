@@ -2,6 +2,7 @@ package dev.ghosticus.vectorlayers.core.workflow
 
 import dev.ghosticus.vectorlayers.core.Background
 import dev.ghosticus.vectorlayers.core.LayerMode
+import dev.ghosticus.vectorlayers.core.PixelRect
 import dev.ghosticus.vectorlayers.core.Preset
 import dev.ghosticus.vectorlayers.core.Settings
 import dev.ghosticus.vectorlayers.core.Stage
@@ -34,7 +35,11 @@ data class ConversionOptions(
     val diagonalShortcuts: Boolean = true,
     val alphaThreshold: Int = 128,
     val autoBacking: Boolean = true,
-    val backingRgb: Int = DEFAULT_BACKING
+    val backingRgb: Int = DEFAULT_BACKING,
+    /** Part of the source to convert, or null for the whole image. */
+    val region: PixelRect? = null,
+    /** Corner rounding in source pixels; 0 keeps corners. */
+    val cornerRadius: Double = 0.0
 ) {
     fun withPreset(preset: Preset): ConversionOptions {
         val defaults = preset.settings()
@@ -43,7 +48,7 @@ data class ConversionOptions(
     }
 
     fun restoreAdvanced() = ConversionOptions(name = name, preset = preset, layerMode = layerMode, background = background,
-        manualRgb = manualRgb, autoBacking = autoBacking, backingRgb = backingRgb).withPreset(preset)
+        manualRgb = manualRgb, autoBacking = autoBacking, backingRgb = backingRgb, region = region).withPreset(preset)
 
     fun toSettings(): Settings = preset.settings().copy(
         background = background.engine,
@@ -56,7 +61,9 @@ data class ConversionOptions(
         simplify = if (preset == Preset.REFERENCE && !diagonalShortcuts) 0.0 else 0.45,
         layerMode = layerMode,
         backingRgb = if (autoBacking) null else backingRgb,
-        fitError = if (preset == Preset.REFERENCE || abs(curveTolerance - preset.fitError) < 1e-9) null else curveTolerance
+        fitError = if (preset == Preset.REFERENCE || abs(curveTolerance - preset.fitError) < 1e-9) null else curveTolerance,
+        region = region,
+        cornerRadius = cornerRadius.takeIf { it >= Settings.MIN_RADIUS && preset != Preset.REFERENCE }
     )
 
     companion object {
@@ -77,7 +84,9 @@ data class ConversionOptions(
             diagonalShortcuts = settings.simplify > 0,
             alphaThreshold = settings.alphaThreshold,
             autoBacking = settings.backingRgb == null,
-            backingRgb = settings.backingRgb ?: DEFAULT_BACKING
+            backingRgb = settings.backingRgb ?: DEFAULT_BACKING,
+            region = settings.region,
+            cornerRadius = settings.cornerRadius ?: 0.0
         )
     }
 }

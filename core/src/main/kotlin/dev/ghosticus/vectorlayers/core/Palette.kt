@@ -92,6 +92,17 @@ internal fun profile(image: Raster): RasterProfile {
     return RasterProfile(maxOf(w,h) <= 256,noisy,compressed)
 }
 
+private fun crispDetail(labels: IntArray, i: Int, w: Int, n: Int): Boolean {
+    var other = Int.MIN_VALUE
+    var clean = true
+    neighbors(i, w, n) { j ->
+        if (labels[j] != labels[i]) {
+            if (other == Int.MIN_VALUE) other = labels[j] else if (other != labels[j]) clean = false
+        }
+    }
+    return clean && other != Int.MIN_VALUE
+}
+
 /** Whether pixel [i] can be read as a mixture of two colors that have flat areas within three pixels. */
 private fun edgeBlend(image: Raster, labels: IntArray, flat: BitSet, i: Int, w: Int, colors: List<Lab>, background: Int?): Boolean {
     val near = LinkedHashSet<Int>()
@@ -150,11 +161,14 @@ object Palette : Segmenter {
                 i >= w && i+w < n && i%w > 0 && i%w < w-1 &&
                 ((labels[i-1] == rgb && labels[i+1] == rgb && labels[i-w] == labels[i+w]) ||
                     (labels[i-w] == rgb && labels[i+w] == rgb && labels[i-1] == labels[i+1]))
-            if (same == total || (quality == null && same >= 2 && n <= 4096) ||
+            // Every neighbor is exactly this color or exactly one other: a small crisp detail, not a blend.
+            val crisp = quality != null && !degraded && same > 0 && crispDetail(labels, i, w, n)
+            if (crisp || same == total || (quality == null && same >= 2 && n <= 4096) ||
                 (uniform && same == 0) || (same >= 2 && total < 4) || thin) {
                 if (quality != null && uniform && last < 0) bin.isolatedAccent = true
                 if (uniform && last >= 0 && rgbDistance(rgb,last) > 30000)
                     bin.isolatedAccent = true
+                if (crisp) neighbors(i, w, n) { j -> if (labels[j] >= 0 && rgbDistance(rgb,labels[j]) > 30000) bin.isolatedAccent = true }
                 bin.flat++
                 seeds.set(i)
             }

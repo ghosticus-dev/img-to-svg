@@ -22,6 +22,11 @@ const val PROTECTED_TOLERANCE = 10.0
  * enclosed detail of the same color stays.
  */
 fun detectBackground(image: Raster, settings: Settings): DetectedBackground {
+    settings.region?.let { region ->
+        // A region is judged by its own border, as if the image had been cropped.
+        val part = detectBackground(image.cropped(region), settings.copy(region = null))
+        return DetectedBackground(part.rgb, part.mask.placed(region, image.metadata.size), part.tolerance)
+    }
     val rgb = when (settings.background) {
         Background.PRESERVE, Background.CANVAS -> null
         Background.MANUAL -> settings.manualRgb
