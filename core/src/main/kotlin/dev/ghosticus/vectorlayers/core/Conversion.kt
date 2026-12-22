@@ -127,7 +127,9 @@ const val BACKING_ID = "backing"
 
 class Layer internal constructor(
     val rgb: Int, val mask: Mask, val rings: List<Ring>,
-    val kind: LayerKind = LayerKind.COLOR, id: String? = null, name: String? = null
+    val kind: LayerKind = LayerKind.COLOR, id: String? = null, name: String? = null,
+    /** Independent shapes cover each other. Never true for a conversion, only after editing. */
+    val overlapping: Boolean = false
 ) : Serializable {
     val hex = rgb.toString(16).padStart(6, '0')
     val id = id ?: if (kind == LayerKind.BACKING) BACKING_ID else "ink_$hex"
@@ -135,7 +137,7 @@ class Layer internal constructor(
     val components get() = rings.count { !it.hole }
     val isBacking get() = kind == LayerKind.BACKING
 
-    internal fun withRings(rings: List<Ring>) = Layer(rgb, mask, rings, kind, id, name)
+    internal fun withRings(rings: List<Ring>) = Layer(rgb, mask, rings, kind, id, name, overlapping)
 }
 
 class Snapshot internal constructor(

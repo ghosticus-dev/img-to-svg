@@ -164,11 +164,21 @@ private class EdgeIndex<T> {
 // then use the same tolerance on both sides of a narrow shared boundary.
 // A stacked backing is a separate sheet whose exterior coincides with the
 // color layers, so each fabrication group is validated on its own.
-internal fun Snapshot.cadPaths(requested: Double, perLayer: Boolean = false, allowPerLayerFallback: Boolean = true): Map<Ring,List<Vec>> {
+// Layers may overlap each other after editing, and so may independent shapes in one layer. Then each
+// layer, and finally each exterior with its holes, only has to be free of conflicts on its own.
+internal enum class CadScope { ALL, LAYER, SHAPE }
+
+internal fun Snapshot.cadPaths(requested: Double, scope: CadScope = CadScope.ALL, allowFallback: Boolean = true): Map<Ring,List<Vec>> {
     val rings = layers.flatMap { it.rings }
     if (settings.preset == Preset.REFERENCE) return rings.associateWith { it.flatten(requested) }
-    val groups = if (perLayer) layers.map { it.rings }
-        else layers.groupBy { it.kind }.values.map { group -> group.flatMap { it.rings } }
+    val groups = when (scope) {
+        CadScope.ALL -> layers.groupBy { it.kind }.values.map { group -> group.flatMap { it.rings } }
+        CadScope.LAYER -> layers.map { it.rings }
+        CadScope.SHAPE -> layers.flatMap { layer ->
+            layer.rings.withIndex().groupBy { (i,ring) -> if (ring.hole) ring.parent ?: i else i }
+                .values.map { shape -> shape.map { it.value } }
+        }
+    }
     var tolerance = requested
     while (true) {
         val paths = rings.associateWith { ring ->
@@ -178,8 +188,11 @@ internal fun Snapshot.cadPaths(requested: Double, perLayer: Boolean = false, all
         for (group in groups) validateGroup(group, paths, bad)
         if (bad.isEmpty()) return paths
         if (tolerance <= 0.001) {
-            if (!perLayer && allowPerLayerFallback) return cadPaths(requested, perLayer = true, allowPerLayerFallback = false)
-            require(false) { "Unsafe DXF flattening" }
+            require(allowFallback && scope != CadScope.SHAPE) {
+                if (allowFallback) "Unsafe DXF flattening"
+                else "Single-pass toolpaths need shapes that do not overlap. Union them, or use layered DXF"
+            }
+            return cadPaths(requested, CadScope.entries[scope.ordinal+1])
         }
         tolerance = max(0.001,tolerance*0.5)
     }

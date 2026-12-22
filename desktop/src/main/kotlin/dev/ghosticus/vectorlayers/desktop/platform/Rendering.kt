@@ -23,10 +23,10 @@ import org.jetbrains.skia.Surface
 import java.util.IdentityHashMap
 import org.jetbrains.skia.Path as SkiaPath
 
-/** Desktop adapters for [PathGeometry]: the geometry the SVG writer emits, as even-odd Compose or Skia paths. */
+/** Desktop adapters for [PathGeometry]: the geometry the SVG writer emits, as non-zero Compose or Skia paths. */
 object Geometry {
     fun composePath(rings: List<Ring>): Path = Path().apply {
-        fillType = PathFillType.EvenOdd
+        fillType = PathFillType.NonZero
         PathGeometry.emit(rings, object : PathSink {
             override fun moveTo(x: Double, y: Double) = this@apply.moveTo(x.toFloat(), y.toFloat())
             override fun lineTo(x: Double, y: Double) = this@apply.lineTo(x.toFloat(), y.toFloat())
@@ -37,7 +37,7 @@ object Geometry {
     }
 
     fun skiaPath(rings: List<Ring>): SkiaPath = SkiaPath().apply {
-        fillMode = PathFillMode.EVEN_ODD
+        fillMode = PathFillMode.WINDING
         PathGeometry.emit(rings, object : PathSink {
             override fun moveTo(x: Double, y: Double) { this@apply.moveTo(x.toFloat(), y.toFloat()) }
             override fun lineTo(x: Double, y: Double) { this@apply.lineTo(x.toFloat(), y.toFloat()) }
