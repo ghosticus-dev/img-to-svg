@@ -191,7 +191,7 @@ object Palette : Segmenter {
             if (colors.none { it.distance(color) <= distance || rgbDistance(it.rgb,color.rgb) < distance*40 }) colors.add(color)
         }
         if (quality != null) for (rgb in unexplained(image, labels, seeds, colors.map { it.rgb }, background?.rgb,
-            settings.maxColors - colors.size)) {
+            settings.maxColors - colors.size, quality.compressed)) {
             val color = Lab(rgb)
             if (colors.none { it.distance(color) <= distance }) colors.add(color)
         }
@@ -286,10 +286,10 @@ object Palette : Segmenter {
         if (settings.preset != Preset.REFERENCE) {
             val inks = colors.map { it.rgb }
             // Compression noise looks like one-pixel steps along every edge.
-            if (!degraded) bridgeHairlines(labels, w, inks, image)
+            if (!degraded) bridgeHairlines(labels, w, inks, image, background?.rgb)
             refine(labels, w, queue, inks, settings, image, requireNotNull(quality), background?.rgb)
             // Compression noise looks like one-pixel steps along every edge.
-            if (!degraded) bridgeHairlines(labels, w, inks, image)
+            if (!degraded) bridgeHairlines(labels, w, inks, image, background?.rgb)
             enforceMinimum(labels, w, queue, inks, settings.minPixels)
         } else if (settings.minPixels > 1) {
             // Remove dithering between similar inks without blurring contrasting boundaries.

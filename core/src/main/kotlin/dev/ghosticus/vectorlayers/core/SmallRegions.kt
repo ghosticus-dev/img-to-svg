@@ -9,7 +9,7 @@ import kotlin.math.min
  * interior, so it would be painted with unrelated inks. A pixel counts as evidence when no palette
  * color matches it, it is not a blend of two colors nearby, and neighbors agree with it.
  */
-internal fun unexplained(image: Raster, labels: IntArray, seeds: BitSet, colors: List<Int>, background: Int?, room: Int): List<Int> {
+internal fun unexplained(image: Raster, labels: IntArray, seeds: BitSet, colors: List<Int>, background: Int?, room: Int, compressed: Boolean): List<Int> {
     if (room <= 0 || colors.isEmpty()) return emptyList()
     val (w, h) = image.metadata.size
     val known = if (background == null) colors else colors + background
@@ -19,13 +19,15 @@ internal fun unexplained(image: Raster, labels: IntArray, seeds: BitSet, colors:
     val present = BooleanArray(known.size)
     for (i in labels.indices) {
         val rgb = labels[i]
-        if (rgb < 0 || seeds[i] || rgbDistance(known[match(rgb)], rgb) < 2500) continue
+        if (rgb < 0 || (!compressed && seeds[i]) || rgbDistance(known[match(rgb)], rgb) < 2500) continue
         val x = i % w
         val y = i / w
         if (x == 0 || y == 0 || x == w-1 || y == h-1) continue
         // Compression bleeds color along strong edges in bands one or two pixels wide. Require a
         // small solid patch, or a ridge with the same color on both sides, which a band is not.
         val solid = alike(image, i, w) >= 6
+        // JPEG variation can split a solid accent across several underpopulated palette bins.
+        if (seeds[i] && !solid) continue
         if (!solid && !ridge(image, i, w)) continue
         present.fill(false)
         if (background != null) present[known.lastIndex] = true
@@ -33,9 +35,11 @@ internal fun unexplained(image: Raster, labels: IntArray, seeds: BitSet, colors:
             val j = row*w+col
             if (labels[j] >= 0) { val k = match(labels[j]); if (rgbDistance(known[k], labels[j]) < 900) present[k] = true }
         }
+        // A muted accent can fall inside the normal edge tolerance. Only
+        // tighten it for solid JPEG patches, never for isolated fringe pixels.
         var blend = false
         for (a in known.indices) if (present[a]) for (b in a+1 until known.size)
-            if (present[b] && !blend) blend = nearMix(rgb, known[a], known[b])
+            if (present[b] && !blend) blend = nearMix(rgb, known[a], known[b], if (compressed && solid) 600 else 1500)
         // A faint stroke can be partial coverage of an ink whose solid areas are elsewhere.
         if (!solid && background != null && !blend) blend = colors.any { nearMix(rgb, background, it) }
         if (!blend) evidence.add(rgb)
@@ -50,7 +54,7 @@ internal fun unexplained(image: Raster, labels: IntArray, seeds: BitSet, colors:
         if (support >= MIN_EVIDENCE && (known + found).none { rgbDistance(it, center) < 2500 }) found.add(center)
         left = left.filter { rgbDistance(it, center) >= 3600 && key(it) != mode }
     }
-    return found.filter { rgb -> background == null || (colors + found).none { it != rgb && nearMix(rgb, background, it) } }
+    return found.filter { rgb -> background == null || (colors + found).none { it != rgb && nearMix(rgb, background, it, if (compressed) 600 else 1500) } }
 }
 private const val MIN_EVIDENCE = 12
 
@@ -100,7 +104,7 @@ internal fun coveringInk(rgb: Int, background: Int, colors: List<Lab>, among: (I
  * Joins such steps by giving the ink whichever cell beside the corner holds more of its color.
  * Only line-like runs qualify; isolated pairs, checkerboards and broad areas stay as they are.
  */
-internal fun bridgeHairlines(labels: IntArray, w: Int, colors: List<Int>, image: Raster) {
+internal fun bridgeHairlines(labels: IntArray, w: Int, colors: List<Int>, image: Raster, background: Int? = null) {
     val h = labels.size/w
     val before = labels.copyOf()
     fun degree(i: Int, ink: Int): Int {
@@ -133,10 +137,18 @@ internal fun bridgeHairlines(labels: IntArray, w: Int, colors: List<Int>, image:
             val length = rgbDistance(other, colors[ink]).toDouble()
             return if (length == 0.0) 0.0 else (rgbDistance(rgb, other)+length-rgbDistance(rgb, colors[ink]))/(2*length)
         }
-        val u = pull(p)
-        val v = pull(q)
-        val line = degree(a, ink) <= 2 && degree(b, ink) <= 2 && (continues(a, b, ink) || continues(b, a, ink))
-        if (line) labels[if (u >= v) p else q] = ink
+        val degreeMax = max(degree(a, ink), degree(b, ink))
+        // Antialiasing can give the crest a third neighbor. Require continuation
+        // in both directions and never overwrite another ink in this case.
+        val line = when {
+            degreeMax <= 2 -> continues(a, b, ink) || continues(b, a, ink)
+            degreeMax == 3 && labels[p] < 0 && labels[q] < 0 &&
+                background != null && (nearMix(image[p] and 0xffffff, background, colors[ink]) ||
+                    nearMix(image[q] and 0xffffff, background, colors[ink])) ->
+                continues(a, b, ink) && continues(b, a, ink)
+            else -> false
+        }
+        if (line) labels[if (pull(p) >= pull(q)) p else q] = ink
     }
 }
 

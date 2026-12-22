@@ -306,7 +306,7 @@ fun main(args: Array<String>) {
     for (preset in Preset.entries) measure("specks", speckled(), preset, null)
     for (path in args.drop(1)) {
         val file = File(path); val image = ImageIO.read(file)
-        val raster = Raster(Metadata(RasterSize(image.width, image.height), if (file.extension == "jpg") "image/jpeg" else "image/png"),
+        val raster = Raster(Metadata(RasterSize(image.width, image.height), if (file.extension.lowercase() in setOf("jpg", "jpeg")) "image/jpeg" else "image/png"),
             image.getRGB(0, 0, image.width, image.height, null, 0, image.width))
         for (preset in Preset.entries) measure("local-" + file.nameWithoutExtension + "-" + file.extension, raster, preset, null)
     }

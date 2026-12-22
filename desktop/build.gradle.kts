@@ -8,7 +8,7 @@ plugins {
 }
 
 /** Desktop release version; the Windows executable's file version is derived from it. */
-val appVersion = "0.4.0"
+val appVersion = "0.4.1"
 
 kotlin {
     jvmToolchain(17)
@@ -41,7 +41,7 @@ val iconPath = if (macHost) "icon/Img-to-SVG.icns" else "icon/Img-to-SVG.ico"
 compose.desktop {
     application {
         mainClass = "dev.ghosticus.vectorlayers.desktop.MainKt"
-        jvmArgs += listOf("-Dfile.encoding=UTF-8", "-Xss4m")
+        jvmArgs += listOf("-Dimgtosvg.version=$appVersion", "-Dfile.encoding=UTF-8", "-Xss4m")
         // About 768 MiB of heap on a 4 GiB Intel Mac, leaving room for native graphics and macOS.
         if (macHost && System.getProperty("os.arch") == "x86_64") {
             jvmArgs += listOf("-XX:MaxRAMPercentage=18.75")
@@ -63,7 +63,7 @@ compose.desktop {
             macOS {
                 bundleID = "dev.ghosticus.imgtosvg"
                 // jpackage requires a positive first component on macOS.
-                packageVersion = "1.0.4"
+                packageVersion = "1.4.1"
                 iconFile.set(layout.buildDirectory.file("icon/Img-to-SVG.icns"))
             }
             windows {
@@ -171,7 +171,7 @@ if (macHost) {
         group = "distribution"
         dependsOn("createDistributable", thirdPartyNotices)
         workingDir(rootDir)
-        commandLine("bash", "scripts/package-macos.sh")
+        commandLine("bash", "scripts/package-macos.sh", appVersion)
     }
 } else tasks.register<Zip>("portableZip") {
     group = "distribution"

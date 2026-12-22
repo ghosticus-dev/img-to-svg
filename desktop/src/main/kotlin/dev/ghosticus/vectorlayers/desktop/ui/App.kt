@@ -274,7 +274,7 @@ private fun AboutDialog(state: AppState, onClose: () -> Unit) {
         confirmButton = { TextButton(onClick = onClose) { Text("Close") } })
 }
 
-fun appVersion(): String = System.getProperty("jpackage.app-version") ?: "development build"
+fun appVersion(): String = System.getProperty("imgtosvg.version") ?: System.getProperty("jpackage.app-version") ?: "development build"
 
 /**
  * Single-key shortcuts for the workspace. Modified combinations are menu accelerators instead, so

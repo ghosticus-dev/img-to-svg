@@ -76,7 +76,7 @@ object SelfCheck {
         Files.createDirectories(reportDir)
         val work = Files.createTempDirectory("img-to-svg-self-check")
         val report = StringBuilder()
-        report.appendLine("Img-to-SVG self-check ${System.getProperty("jpackage.app-version") ?: "(development build)"}")
+        report.appendLine("Img-to-SVG self-check ${dev.ghosticus.vectorlayers.desktop.ui.appVersion()}")
         report.appendLine("Time: ${Instant.now()}")
         report.appendLine("java.home: ${System.getProperty("java.home")}")
         report.appendLine("java.version: ${System.getProperty("java.vendor")} ${System.getProperty("java.version")} (${System.getProperty("java.vm.name")})")

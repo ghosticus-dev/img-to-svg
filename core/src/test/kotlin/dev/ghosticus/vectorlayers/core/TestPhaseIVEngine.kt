@@ -16,6 +16,37 @@ class TestPhaseIVEngine {
         Raster(Metadata(RasterSize(w, h)), IntArray(w*h) { pixel(it % w, it / w) })
     private fun convert(image: Raster, settings: Settings) = Converter().convert(image, settings).original
 
+    @Test fun cornerTouchingBlocksDoNotGainABridge() {
+        val image = raster(6) { x, y -> if (x in 1..2 && y in 1..2 || x in 3..4 && y in 3..4) ink else white }
+        val labels = IntArray(36) { if (image[it] == ink) 0 else -1 }
+        val original = labels.copyOf()
+        bridgeHairlines(labels, 6, listOf(ink and 0xffffff), image, 0xffffff)
+        assertContentEquals(original, labels)
+    }
+
+    @Test fun antialiasedDiagonalsRemainFiveIndependentStrokes() {
+        val image = corpus.single { it.name == "thin-lines" }.raster()
+        for (preset in fitted) {
+            val strokes = convert(image, preset.settings()).layers.single { it.rgb == 0xb3261e }
+            assertEquals(5, strokes.rings.count { !it.hole }, preset.name)
+        }
+    }
+
+    @Test fun compressedIrisSurvivesBesideDarkAndWhiteFills() {
+        val image = corpus.single { it.name == "jpeg-q35" }.raster()
+        for (preset in fitted) {
+            val layers = convert(image, preset.settings()).layers
+            // Compression shifts the strongest color to opposite sides of the two irises.
+            val green = layers.filter { rgbDistance(it.rgb, 0x3a6b35) < 1600 }
+            for (left in listOf(86, 154)) {
+                val area = (98 until 118).sumOf { y ->
+                    (left until left+16).count { x -> green.any { it.mask[y*256+x] } }
+                }
+                assertTrue(area >= 24, "$preset iris at $left retained $area pixels")
+            }
+        }
+    }
+
     // ---- Minimum Feature Size
 
     /** Area and top-left corner of isolated blocks, spaced so that nothing touches. */

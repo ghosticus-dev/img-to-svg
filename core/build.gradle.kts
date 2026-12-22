@@ -31,6 +31,7 @@ tasks.register<JavaExec>("phaseIVBenchmark") {
     workingDir = rootDir
     maxHeapSize = "512m"
     args("fixtures/outputs/iv/" + providers.gradleProperty("runName").getOrElse("candidate"))
+    providers.gradleProperty("artwork").orNull?.let { args(it.split(';')) }
 }
 
 // Simplify, smooth and round on the same corpus: node counts, visible change, gaps and time.
