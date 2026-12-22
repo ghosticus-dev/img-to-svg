@@ -36,7 +36,9 @@ data class ValidationIssue(
     val code: IssueCode,
     val layerId: String?,
     val ringIndex: Int?,
-    val message: String
+    val message: String,
+    /** Where the problem is, when it has one place. */
+    val location: Vec? = null
 )
 
 data class ValidationReport(val issues: List<ValidationIssue>) {
@@ -239,13 +241,14 @@ object GeometryValidator {
             if (selfDefect != null) {
                 issues.add(ValidationIssue(
                     IssueSeverity.ERROR,
-                    selfDefect,
+                    selfDefect.first,
                     layerId,
                     i,
-                    if (selfDefect == IssueCode.SELF_TOUCHING)
+                    if (selfDefect.first == IssueCode.SELF_TOUCHING)
                         "“$layerName” contour ${i + 1} touches or overlaps itself."
                     else
-                        "“$layerName” contour ${i + 1} intersects itself."
+                        "“$layerName” contour ${i + 1} intersects itself.",
+                    selfDefect.second
                 ))
             } else {
                 ringValid[i] = true
@@ -270,10 +273,11 @@ object GeometryValidator {
                 ))
                 continue
             }
-            if (!isPolygonContainedIn(childPoly, parentPoly, polyBounds[pIdx], CONTAINMENT_TOLERANCE)) {
+            val outside = pointOutside(childPoly, parentPoly, polyBounds[pIdx], CONTAINMENT_TOLERANCE)
+            if (outside != null) {
                 issues.add(ValidationIssue(
                     IssueSeverity.ERROR, IssueCode.INVALID_HOLE_CONTAINMENT, layerId, i,
-                    "“$layerName” contour ${i + 1} extends outside its enclosing contour."
+                    "“$layerName” contour ${i + 1} extends outside its enclosing contour.", outside
                 ))
             }
         }
@@ -475,20 +479,21 @@ object GeometryValidator {
         return false
     }
 
-    private fun isPolygonContainedIn(
+    /** The first vertex or edge midpoint of [child] outside [parent], or null when it is contained. */
+    private fun pointOutside(
         child: List<Vec>,
         parent: List<Vec>,
         parentBounds: Bounds,
         tolerance: Double
-    ): Boolean {
+    ): Vec? {
         val n = child.size
         for (k in 0 until n) {
             val v = child[k]
-            if (!pointInsideOrOnBoundary(v, parent, parentBounds, tolerance)) return false
+            if (!pointInsideOrOnBoundary(v, parent, parentBounds, tolerance)) return v
             val mid = (v + child[(k + 1) % n]) * 0.5
-            if (!pointInsideOrOnBoundary(mid, parent, parentBounds, tolerance)) return false
+            if (!pointInsideOrOnBoundary(mid, parent, parentBounds, tolerance)) return mid
         }
-        return true
+        return null
     }
 
     private fun pointInsideOrOnBoundary(p: Vec, poly: List<Vec>, bounds: Bounds, tolerance: Double): Boolean {
@@ -526,7 +531,7 @@ object GeometryValidator {
      * - Collinear overlapping segments (`SELF_TOUCHING`)
      * - Non-adjacent vertices coinciding or touching a non-adjacent edge (`SELF_TOUCHING`)
      */
-    private fun checkRingSelfIntersections(poly: List<Vec>, size: RasterSize): IssueCode? {
+    private fun checkRingSelfIntersections(poly: List<Vec>, size: RasterSize): Pair<IssueCode, Vec>? {
         val n = poly.size
         if (n < 4) return null
         val cellSize = max(8.0, max(size.width, size.height) / 48.0)
@@ -543,7 +548,7 @@ object GeometryValidator {
                 val bucket = vertexGrid[cellKey(vx + dx, vy + dy)] ?: continue
                 for (j in bucket) {
                     if (j == i || (j + 1) % n == i || (i + 1) % n == j) continue
-                    if ((p - poly[j]).length() <= TOUCH_TOLERANCE) return IssueCode.SELF_TOUCHING
+                    if ((p - poly[j]).length() <= TOUCH_TOLERANCE) return IssueCode.SELF_TOUCHING to p
                 }
             }
             vertexGrid.getOrPut(cellKey(vx, vy)) { mutableListOf() }.add(i)
@@ -564,16 +569,16 @@ object GeometryValidator {
                     val d = poly[(j + 1) % n]
                     val adjacent = (j + 1) % n == i || (i + 1) % n == j
                     if (adjacent) {
-                        if (adjacentSegmentsOverlap(a, b, c, d)) return IssueCode.SELF_TOUCHING
+                        if (adjacentSegmentsOverlap(a, b, c, d)) return IssueCode.SELF_TOUCHING to a
                         continue
                     }
-                    if (segmentsProperlyIntersect(a, b, c, d)) return IssueCode.SELF_INTERSECTION
-                    if (segmentsCollinearOverlap(a, b, c, d)) return IssueCode.SELF_TOUCHING
+                    if (segmentsProperlyIntersect(a, b, c, d)) return IssueCode.SELF_INTERSECTION to a
+                    if (segmentsCollinearOverlap(a, b, c, d)) return IssueCode.SELF_TOUCHING to a
                     if (pointToSegmentDistance(a, c, d) <= TOUCH_TOLERANCE ||
                         pointToSegmentDistance(b, c, d) <= TOUCH_TOLERANCE ||
                         pointToSegmentDistance(c, a, b) <= TOUCH_TOLERANCE ||
                         pointToSegmentDistance(d, a, b) <= TOUCH_TOLERANCE
-                    ) return IssueCode.SELF_TOUCHING
+                    ) return IssueCode.SELF_TOUCHING to a
                 }
                 cell.add(i)
             }
@@ -638,7 +643,7 @@ object GeometryValidator {
                                 else -> "“$layerName” contours ${lo + 1} and ${hi + 1} intersect or overlap."
                             }
                             val severity = if (independent) IssueSeverity.WARNING else IssueSeverity.ERROR
-                            issues.add(ValidationIssue(severity, code, layerId, hi, msg))
+                            issues.add(ValidationIssue(severity, code, layerId, hi, msg, a))
                         }
                     }
                     cell.add(ref)

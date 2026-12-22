@@ -123,7 +123,7 @@ internal class RingDoc(
 internal object ProjectCodec {
     private const val MASK_ENCODING = "bitset-deflate-base64"
     private const val MAX_NODES = 600_000
-    private const val MAX_LAYERS = 80
+    const val MAX_LAYERS = 80
     private const val MAX_RINGS = 6_000
     private val uuid = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
     private val sha = Regex("^[0-9a-f]{64}$")
