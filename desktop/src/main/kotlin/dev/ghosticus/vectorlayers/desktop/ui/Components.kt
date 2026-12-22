@@ -8,11 +8,13 @@ import androidx.compose.foundation.TooltipPlacement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,7 +56,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
+import dev.ghosticus.vectorlayers.desktop.platform.isMac
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
@@ -63,6 +72,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.util.Locale
 
 fun Int.toColor() = Color(0xff000000.toInt() or this)
@@ -97,6 +107,28 @@ fun ToolButton(icon: ImageVector, label: String, shortcut: String? = null, enabl
             Icon(icon, contentDescription = label, modifier = Modifier.size(20.dp),
                 tint = tint ?: if (selected) MaterialTheme.colorScheme.onPrimaryContainer else LocalContentColor.current)
         }
+    }
+}
+
+/**
+ * A click that reports the selection modifiers held with it: Ctrl (Cmd on macOS) to toggle one item
+ * and Shift to extend a range. They are read from the pointer event itself.
+ */
+@Composable
+fun Modifier.selectable(onDoubleClick: (() -> Unit)? = null, onClick: (toggle: Boolean, range: Boolean) -> Unit): Modifier {
+    val keys = remember { BooleanArray(2) }
+    return pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.type != PointerEventType.Press) continue
+                keys[0] = if (isMac) event.keyboardModifiers.isMetaPressed else event.keyboardModifiers.isCtrlPressed
+                keys[1] = event.keyboardModifiers.isShiftPressed
+            }
+        }
+    }.combinedClickable(onDoubleClick = onDoubleClick) {
+        onClick(keys[0], keys[1])
+        keys.fill(false) // a later keyboard activation has no pointer modifiers
     }
 }
 
@@ -141,7 +173,9 @@ fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, onSelect:
         options.forEachIndexed { i, option ->
             SegmentedButton(selected = option == selected, onClick = { onSelect(option) }, enabled = enabled,
                 shape = SegmentedButtonDefaults.itemShape(i, options.size), icon = {},
-                label = { Text(label(option), style = MaterialTheme.typography.labelMedium, maxLines = 1) })
+                label = { Text(label(option), maxLines = 1, softWrap = false,
+                    style = if (options.size > 3) MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp) else MaterialTheme.typography.labelMedium) },
+                contentPadding = PaddingValues(horizontal = 6.dp))
         }
     }
 }

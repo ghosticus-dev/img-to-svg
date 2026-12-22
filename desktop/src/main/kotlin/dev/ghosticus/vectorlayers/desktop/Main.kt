@@ -23,6 +23,7 @@ import dev.ghosticus.vectorlayers.desktop.ui.AppTheme
 import dev.ghosticus.vectorlayers.desktop.ui.Logo
 import dev.ghosticus.vectorlayers.desktop.ui.handlePrimaryKey
 import dev.ghosticus.vectorlayers.desktop.ui.handleKey
+import dev.ghosticus.vectorlayers.desktop.ui.primaryKey
 import dev.ghosticus.vectorlayers.desktop.platform.isMac
 import java.awt.Desktop
 import java.awt.Dimension
@@ -126,6 +127,10 @@ fun main(args: Array<String>) {
                     Item("Undo", shortcut = shortcut(Key.Z), enabled = inProject && state.canUndo) { state.undo() }
                     Item("Redo", shortcut = if (isMac) shortcut(Key.Z, shift = true) else shortcut(Key.Y), enabled = inProject && state.canRedo) { state.redo() }
                     Separator()
+                    Item("Select all in layer  ($primaryKey+A)", enabled = inProject) { state.selectAllInLayers() }
+                    Item("Clear selection  ($primaryKey+Shift+A)", enabled = inProject && state.selection.isNotEmpty()) { state.clearSelection() }
+                    Item("Delete selected shapes", enabled = inProject && state.selection.isNotEmpty()) { state.deleteSelectedShapes() }
+                    Separator()
                     Item("Rename project…", enabled = inProject) { state.dialog = UiDialog.RenameProject }
                     Item("Reset to original…", enabled = inProject) { state.dialog = UiDialog.ConfirmReset }
                     Item("Convert again with other settings…", enabled = inProject) { state.regenerate() }
@@ -135,6 +140,7 @@ fun main(args: Array<String>) {
                         state.viewMode = mode
                     }
                     Separator()
+                    CheckboxItem("Side panel", checked = state.sidePanelOpen, shortcut = shortcut(Key.Backslash), enabled = state.screen == Screen.WORKSPACE) { state.toggleSidePanel() }
                     CheckboxItem("Outline base silhouette", checked = state.outlineBase, enabled = inProject) { state.outlineBase = it }
                     Separator()
                     Item("Zoom in", shortcut = shortcut(Key.Equals)) { state.canvas.zoomBy(1.25f) }
@@ -145,6 +151,10 @@ fun main(args: Array<String>) {
                 Menu("Layer", mnemonic = 'L') {
                     val layer = state.selectedLayerId?.let { state.project?.state?.layer(it) }
                     val has = inProject && layer != null
+                    val several = state.selectedLayers.size > 1
+                    Item("New layer…", shortcut = shortcut(Key.N, shift = true), enabled = inProject) { state.dialog = UiDialog.NewLayer }
+                    Item("Merge selected layers…", shortcut = shortcut(Key.M, shift = true), enabled = inProject && several) { state.dialog = UiDialog.MergeLayers }
+                    Separator()
                     Item("Rename…", shortcut = KeyShortcut(Key.F2), enabled = has) { state.dialog = layer?.let { UiDialog.RenameLayer(it.id) } }
                     Item("Change color…", enabled = has) { state.dialog = layer?.let { UiDialog.RecolorLayer(it.id) } }
                     Item(if (layer?.visible == false) "Show" else "Hide", enabled = has) { state.toggleVisible() }
@@ -154,7 +164,12 @@ fun main(args: Array<String>) {
                     Item("Move down", enabled = has && !layer!!.isBacking) { state.moveLayer(-1) }
                     Item("Show base silhouette alone", enabled = inProject && state.project?.state?.backing != null) { state.showBaseAlone() }
                     Separator()
-                    Item("Delete", enabled = has) { state.deleteLayer() }
+                    Item(if (several) "Delete ${state.selectedLayers.size} layers" else "Delete", enabled = has) { state.deleteSelectedLayers() }
+                }
+                Menu("Path", mnemonic = 'P') {
+                    for (tool in EditTool.entries) RadioButtonItem("${tool.label} tool", selected = state.editTool == tool, enabled = inProject) { state.setTool(tool) }
+                    Separator()
+                    for (tool in RefineTool.entries) Item("${tool.label}…", enabled = inProject) { state.refine.open(tool) }
                 }
                 Menu("Help", mnemonic = 'H') {
                     Item("Keyboard shortcuts", shortcut = KeyShortcut(Key.F1)) { state.dialog = UiDialog.Shortcuts }

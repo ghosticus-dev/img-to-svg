@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.isAltPressed
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
@@ -42,13 +43,14 @@ import dev.ghosticus.vectorlayers.core.edit.AnchorMode
 import dev.ghosticus.vectorlayers.core.edit.AnchorRef
 import dev.ghosticus.vectorlayers.core.edit.BooleanOps
 import dev.ghosticus.vectorlayers.core.edit.Bounds
+import dev.ghosticus.vectorlayers.core.edit.DocumentCommands
 import dev.ghosticus.vectorlayers.core.edit.HandleHit
+import dev.ghosticus.vectorlayers.core.edit.ShapeRef
 import dev.ghosticus.vectorlayers.core.edit.detectAnchorMode
 import dev.ghosticus.vectorlayers.core.edit.hitTestAnchor
 import dev.ghosticus.vectorlayers.core.edit.hitTestHandle
 import dev.ghosticus.vectorlayers.core.edit.hitTestHole
 import dev.ghosticus.vectorlayers.core.edit.hitTestSegment
-import dev.ghosticus.vectorlayers.core.edit.hitTestShape
 import dev.ghosticus.vectorlayers.core.edit.moveAnchorHandle
 import dev.ghosticus.vectorlayers.core.edit.moveRingAnchors
 import dev.ghosticus.vectorlayers.core.edit.ringBounds
@@ -63,7 +65,10 @@ import dev.ghosticus.vectorlayers.core.project.Project
 import dev.ghosticus.vectorlayers.desktop.AppState
 import dev.ghosticus.vectorlayers.desktop.EditTool
 import dev.ghosticus.vectorlayers.desktop.ViewMode
+import dev.ghosticus.vectorlayers.desktop.RefineScope
+import dev.ghosticus.vectorlayers.desktop.platform.Geometry
 import dev.ghosticus.vectorlayers.desktop.platform.PathCache
+import dev.ghosticus.vectorlayers.desktop.platform.isMac
 import java.awt.Cursor
 import kotlin.math.exp
 import kotlin.math.max
@@ -133,19 +138,39 @@ class CanvasState {
         fitted = false
     }
 
+    private var pinRight = false
+
+    /**
+     * Call before a panel on the left opens or closes: the artwork then stays where it is on screen
+     * while the view grows or shrinks. A fitted view is fitted again instead.
+     */
+    fun keepRightEdge() { pinRight = true }
+
     internal fun resized(width: Int, height: Int) {
         val oldW = viewWidth
         val oldH = viewHeight
         viewWidth = width
         viewHeight = height
+        val pinned = pinRight
+        pinRight = false
         if (oldW == 0 || scale == 0f || fitted) fit() else {
-            ox += (width - oldW) / 2f
+            ox += if (pinned) (width - oldW).toFloat() else (width - oldW) / 2f
             oy += (height - oldH) / 2f
         }
     }
 
     fun toImage(p: Offset) = Offset((p.x - ox) / scale, (p.y - oy) / scale)
     val percent get() = (scale * 100).toInt()
+}
+
+/** Takes over primary-button drags on a [ZoomCanvas]. Points are in image pixels. */
+interface CanvasDragger {
+    /** Returns true to receive the drag instead of panning. */
+    fun press(p: Offset, tolerance: Float): Boolean
+    fun drag(p: Offset)
+    fun release()
+    /** An AWT cursor type for a hovering pointer, or null for the default. */
+    fun cursor(p: Offset, tolerance: Float): Int?
 }
 
 /**
@@ -162,24 +187,28 @@ fun ZoomCanvas(
     backdrop: Color,
     modifier: Modifier = Modifier,
     sampling: Boolean = false,
+    dragger: CanvasDragger? = null,
     onClick: ((Int, Int) -> Unit)? = null,
     draw: DrawScope.(scale: Float) -> Unit
 ) {
     LaunchedEffect(contentWidth, contentHeight) { state.setContent(contentWidth, contentHeight) }
     var dragging by remember { mutableStateOf(false) }
     val click by rememberUpdatedState(onClick)
+    val handler by rememberUpdatedState(dragger)
+    var hover by remember { mutableStateOf<Int?>(null) }
     val bounds by rememberUpdatedState(IntSize(contentWidth, contentHeight))
     Box(modifier.clipToBounds().onSizeChanged { state.resized(it.width, it.height) }) {
         Canvas(
             Modifier.matchParentSize()
                 .semantics { contentDescription = description }
                 .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(
-                    if (sampling) Cursor.CROSSHAIR_CURSOR else if (dragging) Cursor.MOVE_CURSOR else Cursor.DEFAULT_CURSOR)))
+                    if (sampling) Cursor.CROSSHAIR_CURSOR else if (dragging) Cursor.MOVE_CURSOR else hover ?: Cursor.DEFAULT_CURSOR)))
                 .pointerInput(state) {
                     awaitPointerEventScope {
                         var down: Offset? = null
                         var last: Offset? = null
                         var moved = false
+                        var taken = false
                         var lastClick = 0L
                         var lastClickAt = Offset.Zero
                         while (true) {
@@ -195,14 +224,18 @@ fun ZoomCanvas(
                                 PointerEventType.Press -> {
                                     if (event.button == PointerButton.Primary || event.button == PointerButton.Tertiary) {
                                         down = pos; last = pos; moved = false
+                                        taken = event.button == PointerButton.Primary && state.scale > 0f &&
+                                            handler?.press(state.toImage(pos), 7f / state.scale) == true
                                     }
                                 }
                                 PointerEventType.Move -> {
                                     state.cursor = if (state.scale > 0f) state.toImage(pos) else null
+                                    if (down == null && state.scale > 0f) hover = handler?.cursor(state.toImage(pos), 7f / state.scale)
                                     val from = last
                                     if (down != null && from != null) {
-                                        if (!moved && (pos - down).getDistance() > 3f) { moved = true; dragging = true }
-                                        if (moved) { state.pan(pos.x - from.x, pos.y - from.y); last = pos }
+                                        if (!moved && (pos - down).getDistance() > 3f) { moved = true; dragging = !taken }
+                                        if (moved && taken) handler?.drag(state.toImage(pos))
+                                        else if (moved) { state.pan(pos.x - from.x, pos.y - from.y); last = pos }
                                     }
                                 }
                                 PointerEventType.Release -> {
@@ -219,6 +252,8 @@ fun ZoomCanvas(
                                                 click?.invoke(p.x.toInt(), p.y.toInt())
                                         }
                                     }
+                                    if (taken) handler?.release()
+                                    taken = false
                                     down = null; last = null; moved = false; dragging = false
                                 }
                                 PointerEventType.Exit -> state.cursor = null
@@ -318,7 +353,7 @@ fun InteractiveProjectCanvas(
                 .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(
                     when {
                         panActive -> Cursor.MOVE_CURSOR
-                        appState.editTool == EditTool.NODE -> Cursor.CROSSHAIR_CURSOR
+                        appState.editTool == EditTool.NODE || appState.editTool == EditTool.AREA -> Cursor.CROSSHAIR_CURSOR
                         else -> Cursor.DEFAULT_CURSOR
                     }
                 )))
@@ -328,13 +363,15 @@ fun InteractiveProjectCanvas(
                         var last: Offset? = null
                         var moved = false
                         var panning = false
-                        var dragMode = 0 // 0=none, 1=moveShape, 2=resizeShape, 3=moveAnchor, 4=moveHandle
+                        var dragMode = 0 // 0=none, 1=moveShape, 2=resizeShape, 3=moveAnchor, 4=moveHandle, 5=area
                         var dragStartState: EditState? = null
                         var dragStartImg = Vec(0.0, 0.0)
                         var dragResizeBounds: Bounds? = null
                         var dragHandle: HandleHit? = null
                         var dragHandleMode: AnchorMode = AnchorMode.CORNER
                         var dragLayerId: String? = null
+                        var dragSerial = 0
+                        var pressedShape: ShapeRef? = null
                         var lastClick = 0L
                         var lastClickAt = Offset.Zero
 
@@ -343,13 +380,9 @@ fun InteractiveProjectCanvas(
                             return Vec(p.x.toDouble(), p.y.toDouble())
                         }
 
-                        fun hitResizeHandle(layer: EditableLayer, shapes: Set<Int>, imgPt: Vec, tol: Double): Bounds? {
-                            if (shapes.isEmpty()) return null
-                            val idxs = shapes.flatMap { shapeDescendants(layer.rings, it) }.toSet()
-                            val b = Bounds.unionAll(idxs.map { layer.rings[it].ringBounds() }) ?: return null
-                            val br = Vec(b.maxX, b.maxY)
-                            return if ((imgPt - br).length() <= tol) b else null
-                        }
+                        fun resizeScale(b: Bounds, p: Vec) =
+                            ((b.width + p.x - dragStartImg.x) / b.width.coerceAtLeast(1.0)).coerceAtLeast(0.05) to
+                                ((b.height + p.y - dragStartImg.y) / b.height.coerceAtLeast(1.0)).coerceAtLeast(0.05)
 
                         while (true) {
                             val event = awaitPointerEvent()
@@ -359,8 +392,10 @@ fun InteractiveProjectCanvas(
                             val proj = currentProject
                             val scale = canvasState.scale
                             val tool = app.editTool
-                            val additive = event.keyboardModifiers.isCtrlPressed || event.keyboardModifiers.isMetaPressed ||
-                                event.keyboardModifiers.isShiftPressed
+                            val toggle = if (isMac) event.keyboardModifiers.isMetaPressed else event.keyboardModifiers.isCtrlPressed
+                            val shift = event.keyboardModifiers.isShiftPressed
+                            val alt = event.keyboardModifiers.isAltPressed
+                            val additive = toggle || shift
                             val tolPx = if (scale > 0f) 9.0 / scale else 4.0
 
                             when (event.type) {
@@ -370,7 +405,7 @@ fun InteractiveProjectCanvas(
                                     change.consume()
                                 }
                                 PointerEventType.Press -> {
-                                    if (event.button == PointerButton.Tertiary || tool == EditTool.INSPECT) {
+                                    if (event.button == PointerButton.Tertiary || event.button == PointerButton.Primary && tool == EditTool.INSPECT) {
                                         down = pos; last = pos; moved = false; panning = true; panActive = true
                                     } else if (event.button == PointerButton.Primary && scale > 0f) {
                                         val imgPt = toVec(pos)
@@ -380,34 +415,36 @@ fun InteractiveProjectCanvas(
                                         dragStartImg = imgPt
                                         dragStartState = baseState
                                         dragLayerId = layer?.id
+                                        dragSerial = app.dragSerial
+                                        pressedShape = null
 
-                                        if (layer == null) {
-                                            panning = true; panActive = true
+                                        if (tool == EditTool.AREA) {
+                                            dragMode = 5
+                                            app.marquee = listOf(imgPt)
                                         } else if (tool == EditTool.SHAPE) {
-                                            val resizeBounds = if (!layer.locked) hitResizeHandle(layer, app.selectedShapes, imgPt, tolPx * 1.3) else null
-                                            if (resizeBounds != null) {
-                                                dragMode = 2
-                                                dragResizeBounds = resizeBounds
-                                            } else {
-                                                val holeHit = hitTestHole(layer.rings, imgPt)
-                                                val shapeHit = hitTestShape(layer.rings, imgPt, tolPx)
-                                                when {
-                                                    holeHit != null && !additive -> {
-                                                        app.selectHole(holeHit)
-                                                        panning = false
-                                                    }
-                                                    shapeHit != null -> {
-                                                        if (shapeHit !in app.selectedShapes || additive) {
-                                                            app.selectShape(shapeHit, additive)
-                                                        }
-                                                        if (!layer.locked && !additive) dragMode = 1
-                                                    }
-                                                    else -> {
-                                                        if (!additive) app.clearSelection()
-                                                        panning = true; panActive = true
-                                                    }
+                                            val bounds = if (additive) null else DocumentCommands.boundsOf(baseState, app.selection)
+                                            val holeHit = layer?.let { hitTestHole(it.rings, imgPt) }
+                                            val hit = DocumentCommands.hitTest(baseState, imgPt, tolPx, prefer = layer?.id)
+                                            when {
+                                                bounds != null && (imgPt - Vec(bounds.maxX, bounds.maxY)).length() <= tolPx * 1.3 -> {
+                                                    dragMode = 2
+                                                    dragResizeBounds = bounds
+                                                }
+                                                // Modified drags draw a selection area; the click itself is handled on release.
+                                                additive -> { dragMode = 5; app.marquee = listOf(imgPt) }
+                                                holeHit != null && (alt || hit == null) -> app.selectHole(holeHit)
+                                                hit != null -> {
+                                                    if (hit in app.selection) pressedShape = hit else app.selectShape(hit)
+                                                    dragLayerId = hit.layerId
+                                                    if (app.selection.none { baseState.layer(it.layerId)?.locked == true }) dragMode = 1
+                                                }
+                                                else -> {
+                                                    app.clearSelection()
+                                                    panning = true; panActive = true
                                                 }
                                             }
+                                        } else if (layer == null) {
+                                            panning = true; panActive = true
                                         } else if (tool == EditTool.NODE) {
                                             val visibleRings = app.visibleRingIndicesForNodeEdit()
                                             var handleHit: HandleHit? = null
@@ -434,9 +471,9 @@ fun InteractiveProjectCanvas(
                                                         app.selectedSegment = segHit.ringIndex to segHit.segmentIndex
                                                         app.selectedAnchors = emptySet()
                                                     } else {
-                                                        // Allow picking another shape while in node mode.
-                                                        val shapeHit = hitTestShape(layer.rings, imgPt, tolPx)
-                                                        if (shapeHit != null) app.selectShape(shapeHit, additive)
+                                                        // Allow picking another shape, on any layer, while in node mode.
+                                                        val shapeHit = DocumentCommands.hitTest(baseState, imgPt, tolPx, prefer = layer.id)
+                                                        if (shapeHit != null) app.selectShape(shapeHit)
                                                         else {
                                                             panning = true; panActive = true
                                                         }
@@ -455,6 +492,15 @@ fun InteractiveProjectCanvas(
                                             if (panning) {
                                                 canvasState.pan(pos.x - from.x, pos.y - from.y)
                                                 last = pos
+                                            } else if (dragMode != 0 && dragSerial != app.dragSerial) {
+                                                Unit // canceled with Esc
+                                            } else if (dragMode == 5) {
+                                                val p = toVec(pos)
+                                                if (tool == EditTool.AREA && app.areaLasso) {
+                                                    val outline = app.marquee.orEmpty()
+                                                    if (outline.isEmpty() || (p - outline.last()).length() * scale >= 3) app.marquee = outline + p
+                                                } else app.marquee = listOf(dragStartImg, Vec(p.x, dragStartImg.y), p, Vec(dragStartImg.x, p.y))
+                                                last = pos
                                             } else if (dragMode != 0 && dragStartState != null && dragLayerId != null) {
                                                 val imgPt = toVec(pos)
                                                 val dx = imgPt.x - dragStartImg.x
@@ -464,18 +510,11 @@ fun InteractiveProjectCanvas(
                                                 if (layer != null) {
                                                     val next = runCatching {
                                                         when (dragMode) {
-                                                            1 -> { // Move selected shapes
-                                                                val idxs = app.selectedShapes.flatMap { shapeDescendants(layer.rings, it) }.toSet()
-                                                                val rings = layer.rings.mapIndexed { i, r -> if (i in idxs) r.translated(dx, dy, size) else r }
-                                                                EditState(dragStartState.layers.map { if (it.id == layer.id) it.copy(rings = rings) else it })
-                                                            }
-                                                            2 -> { // Resize selected shapes from top-left anchor
+                                                            1 -> DocumentCommands.transformed(dragStartState, app.selection) { it.translated(dx, dy, size) }
+                                                            2 -> { // Resize from the top-left corner of the selection
                                                                 val b = dragResizeBounds ?: return@runCatching null
-                                                                val sx = ((b.width + dx) / b.width.coerceAtLeast(1.0)).coerceAtLeast(0.05)
-                                                                val sy = ((b.height + dy) / b.height.coerceAtLeast(1.0)).coerceAtLeast(0.05)
-                                                                val idxs = app.selectedShapes.flatMap { shapeDescendants(layer.rings, it) }.toSet()
-                                                                val rings = layer.rings.mapIndexed { i, r -> if (i in idxs) r.scaled(sx, sy, b.minX, b.minY, size) else r }
-                                                                EditState(dragStartState.layers.map { if (it.id == layer.id) it.copy(rings = rings) else it })
+                                                                val (sx, sy) = resizeScale(b, imgPt)
+                                                                DocumentCommands.transformed(dragStartState, app.selection) { it.scaled(sx, sy, b.minX, b.minY, size) }
                                                             }
                                                             3 -> { // Move selected anchors
                                                                 val byRing = app.selectedAnchors.groupBy({ it.ringIndex }, { it.anchorIndex })
@@ -503,9 +542,28 @@ fun InteractiveProjectCanvas(
                                     }
                                 }
                                 PointerEventType.Release -> {
-                                    if (moved && dragMode != 0 && app.previewState != null && dragLayerId != null) {
+                                    if (dragMode == 5) {
+                                        val outline = app.marquee
+                                        app.marquee = null
+                                        if (outline != null && moved) app.selectRegion(outline, add = additive && !alt, subtract = alt)
+                                        else if (outline != null && scale > 0f) {
+                                            val hit = DocumentCommands.hitTest(proj.state, dragStartImg, tolPx, prefer = app.selectedLayerId)
+                                            if (hit != null) app.selectShape(hit, additive) else {
+                                                if (!additive) app.clearSelection()
+                                                app.explainMiss(dragStartImg)
+                                            }
+                                        }
+                                    } else if (moved && dragMode in 1..2 && app.previewState != null) {
+                                        // Commit through the document commands, so that every layer involved is checked and one undo reverts it.
+                                        val p = toVec(pos)
+                                        val b = dragResizeBounds
+                                        if (dragMode == 1) app.moveSelectedShapesBy(p.x - dragStartImg.x, p.y - dragStartImg.y)
+                                        else if (b != null) resizeScale(b, p).let { (sx, sy) -> app.resizeSelectedShapes(sx, sy, Vec(b.minX, b.minY)) }
+                                    } else if (moved && dragMode != 0 && app.previewState != null && dragLayerId != null) {
                                         app.commitPreviewEdit(dragLayerId, app.previewState!!)
                                     } else if (down != null && !moved && event.button == PointerButton.Primary) {
+                                        pressedShape?.let { app.selectShape(it) }
+                                        if (tool == EditTool.SHAPE && app.selection.isEmpty() && app.selectedHole == null && scale > 0f) app.explainMiss(toVec(pos))
                                         val now = System.currentTimeMillis()
                                         if (now - lastClick < 400 && (pos - lastClickAt).getDistance() < 6f) {
                                             if (tool == EditTool.NODE && scale > 0f) {
@@ -566,9 +624,18 @@ private fun DrawScope.drawEditorOverlay(
     scale: Float,
     colors: DrawingColors
 ) {
+    val inv = 1f / scale
+    drawRefineNodes(appState, state, inv, colors)
+    appState.marquee?.takeIf { it.size > 2 }?.let { outline ->
+        val path = androidx.compose.ui.graphics.Path().apply {
+            outline.forEachIndexed { i, p -> if (i == 0) moveTo(p.x.toFloat(), p.y.toFloat()) else lineTo(p.x.toFloat(), p.y.toFloat()) }
+            close()
+        }
+        drawPath(path, colors.accent.copy(alpha = 0.12f))
+        drawPath(path, colors.accent, style = Stroke(width = 1.4f * inv, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f * inv, 4f * inv))))
+    }
     val layer = appState.selectedLayerId?.let { state.layer(it) } ?: return
     val rings = layer.rings
-    val inv = 1f / scale
 
     // Optional small-fragment cleanup preview highlight.
     if (appState.previewFragments) {
@@ -595,15 +662,20 @@ private fun DrawScope.drawEditorOverlay(
     // Highlight selected hole contour.
     appState.selectedHole?.let { hi ->
         rings.getOrNull(hi)?.let { hole ->
-            drawPath(appState.paths.get(listOf(hole)), Color(0xFFE91E63), style = Stroke(width = 2.4f * inv))
+            drawPath(Geometry.composePath(listOf(hole)), Color(0xFFE91E63), style = Stroke(width = 2.4f * inv))
         }
     }
 
-    // Highlight selected shapes + dashed bounding box + corner resize handle.
-    if (appState.selectedShapes.isNotEmpty()) {
-        val allIdx = appState.selectedShapes.flatMap { shapeDescendants(rings, it) }.toSet()
-        val selectedRings = allIdx.mapNotNull { rings.getOrNull(it) }
-        drawPath(appState.paths.get(selectedRings), colors.accent, style = Stroke(width = 2.0f * inv))
+    // Highlight selected shapes on every layer + dashed bounding box + corner resize handle.
+    if (appState.selection.isNotEmpty()) {
+        val selectedRings = DocumentCommands.grouped(state, appState.selection).flatMap { (id, roots) ->
+            val all = state.layer(id)!!.rings
+            roots.flatMap { shapeDescendants(all, it) }.map { all[it] }
+        }
+        val outline = Geometry.composePath(selectedRings)
+        // A light halo keeps the highlight visible on artwork of any color.
+        drawPath(outline, Color.White.copy(alpha = 0.85f), style = Stroke(width = 4f * inv))
+        drawPath(outline, colors.accent, style = Stroke(width = 2.0f * inv))
         if (appState.editTool == EditTool.SHAPE) {
             Bounds.unionAll(selectedRings.map { it.ringBounds() })?.let { b ->
                 val dash = PathEffect.dashPathEffect(floatArrayOf(5f * inv, 4f * inv))
@@ -680,4 +752,21 @@ private fun DrawScope.drawEditorOverlay(
             }
         }
     }
+}
+
+/** Node positions of the previewed result, so that the effect on editability is visible. */
+private fun DrawScope.drawRefineNodes(appState: AppState, state: EditState, inv: Float, colors: DrawingColors) {
+    val refine = appState.refine
+    if (refine.tool == null || !refine.showNodes) return
+    val layers = if (refine.scope == RefineScope.DOCUMENT) state.layers.filter { !it.locked }.map { it.id }.toSet()
+        else if (refine.scope == RefineScope.LAYERS) appState.selectedLayers else null
+    val points = ArrayList<Offset>()
+    fun add(ring: dev.ghosticus.vectorlayers.core.Ring) = ring.toSegments().mapTo(points) { Offset(it.a.x.toFloat(), it.a.y.toFloat()) }
+    if (layers != null) state.layers.forEach { l -> if (l.id in layers) l.rings.forEach(::add) }
+    else DocumentCommands.grouped(state, appState.selection).forEach { (id, roots) ->
+        val rings = state.layer(id)!!.rings
+        roots.flatMap { shapeDescendants(rings, it) }.forEach { add(rings[it]) }
+    }
+    drawPoints(points, androidx.compose.ui.graphics.PointMode.Points, Color.White, strokeWidth = 6f * inv, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+    drawPoints(points, androidx.compose.ui.graphics.PointMode.Points, colors.accent, strokeWidth = 4f * inv, cap = androidx.compose.ui.graphics.StrokeCap.Round)
 }

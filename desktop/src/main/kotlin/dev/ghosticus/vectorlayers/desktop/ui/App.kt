@@ -4,6 +4,10 @@ package dev.ghosticus.vectorlayers.desktop.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import dev.ghosticus.vectorlayers.core.project.EditableLayer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.border
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.layout.Box
@@ -55,6 +59,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import dev.ghosticus.vectorlayers.core.project.LayerEdit
 import dev.ghosticus.vectorlayers.desktop.AppState
+import dev.ghosticus.vectorlayers.desktop.EditTool
 import dev.ghosticus.vectorlayers.desktop.Screen
 import dev.ghosticus.vectorlayers.desktop.UiDialog
 import dev.ghosticus.vectorlayers.desktop.ViewMode
@@ -135,6 +140,14 @@ private fun DialogHost(state: AppState) {
                     state.edit(LayerEdit.Recolor(layer.id, it)); close()
                 }
         } ?: close()
+        UiDialog.NewLayer -> TextInputDialog("New layer", state.suggestedLayerName(), "Add", onDismiss = close) { state.addLayer(it); close() }
+        UiDialog.NewLayerFromSelection -> TextInputDialog("Move to a new layer", state.suggestedLayerName(), "Move", onDismiss = close) {
+            state.moveSelectedShapesToNewLayer(it); close()
+        }
+        UiDialog.MergeLayers -> state.project?.let { p ->
+            val merging = p.state.layers.filter { it.id in state.selectedLayers }
+            if (merging.size < 2) close() else MergeDialog(merging, close) { name, rgb -> state.mergeSelectedLayers(name, rgb); close() }
+        } ?: close()
         UiDialog.RenameProject -> state.project?.let { p ->
             TextInputDialog("Rename project", p.name, onDismiss = close) { state.renameOpenProject(it); close() }
         } ?: close()
@@ -147,6 +160,32 @@ private fun DialogHost(state: AppState) {
         UiDialog.Shortcuts -> ShortcutsDialog(close)
         UiDialog.About -> AboutDialog(state, close)
     }
+}
+
+/** Name and color of the merged layer. Shapes are kept as they are, but a layer has one color. */
+@Composable
+private fun MergeDialog(layers: List<EditableLayer>, onDismiss: () -> Unit, onMerge: (String, Int) -> Unit) {
+    val top = layers.last()
+    var name by remember { mutableStateOf(top.name) }
+    var rgb by remember { mutableStateOf(top.rgb) }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Merge ${layers.size} layers") },
+        text = {
+            Column(Modifier.widthIn(min = 360.dp)) {
+                OutlinedTextField(value = name, onValueChange = { name = it.take(80) }, singleLine = true, label = { Text("Name") })
+                Spacer(Modifier.height(12.dp))
+                Text("Color of the merged layer", style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    layers.map { it.rgb }.distinct().take(10).forEach { c ->
+                        Box(Modifier.border(if (c == rgb) 3.dp else 0.dp, if (c == rgb) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(8.dp)).padding(4.dp)) {
+                            Swatch(c, size = 28.dp, onClick = { rgb = c }, description = "Use color")
+                        }
+                    }
+                }
+                Hint("Every shape stays separate and editable, in the same order. All of them take this color, because a layer has one color.")
+            }
+        },
+        confirmButton = { TextButton(onClick = { onMerge(name, rgb) }, enabled = name.isNotBlank()) { Text("Merge") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }
 
 val SHORTCUTS = listOf(
@@ -169,12 +208,26 @@ val SHORTCUTS = listOf(
         "L" to "Lock or unlock the selected layer",
         "F2" to "Rename the selected layer",
         "C" to "Change the selected layer's color",
-        "Delete" to "Delete selected anchor, shape, or layer (undo restores it)",
-        "Esc" to "Cancel active drag, clear selection, or cancel conversion"
+        "Delete" to "Delete the selected nodes, shapes, or (Inspect) layers",
+        "Esc" to "Cancel a drag, close Refine, clear the selection, or cancel conversion"
+    ),
+    "Selecting" to listOf(
+        "I, S, A, N" to "Inspect, Shape, Area or Node tool",
+        "$primaryKey+click" to "Add or remove a shape or layer",
+        "Shift+click in a list" to "Select everything in between",
+        "Shift+drag" to "Select an area and add it",
+        "Alt+drag (Area tool)" to "Remove an area from the selection",
+        "Alt+click" to "Select the hole under another layer",
+        "Arrow keys" to "Move the selected shapes by 1 px, or 10 px with Shift",
+        "$primaryKey+A" to "Select all shapes in the selected layers",
+        "$primaryKey+Shift+A" to "Clear the selection",
+        "$primaryKey+Shift+N" to "New layer",
+        "$primaryKey+Shift+M" to "Merge the selected layers"
     ),
     "View" to listOf(
         "1 – 5" to "Vector, Original, Compare, Layer, Outlines",
         "B" to "Outline the base silhouette",
+        "$primaryKey+\\" to "Collapse or expand the side panel",
         "Mouse wheel" to "Zoom around the pointer",
         "Drag (left or middle button)" to "Pan",
         "Double-click" to "Zoom in, or fit when zoomed",
@@ -228,18 +281,34 @@ fun appVersion(): String = System.getProperty("jpackage.app-version") ?: "develo
  * they work everywhere; plain keys are handled here only when no text field has used them.
  */
 fun handleKey(state: AppState, event: KeyEvent): Boolean {
+    val editing = state.screen == Screen.WORKSPACE && state.project != null && state.staged == null
+    // Not a menu accelerator, because a focused text field must keep its own Select all.
+    if (event.type == KeyEventType.KeyDown && (if (isMac) event.isMetaPressed else event.isCtrlPressed) && event.key == Key.A && editing && state.dialog == null) {
+        if (event.isShiftPressed) state.clearSelection() else state.selectAllInLayers()
+        return true
+    }
     if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || event.isMetaPressed || state.dialog != null) return false
     if (event.key == Key.F1) { state.dialog = UiDialog.Shortcuts; return true }
     if (event.key == Key.Escape) {
-        if (state.previewState != null) { state.cancelDrag(); return true }
-        if (state.selectedAnchors.isNotEmpty() || state.selectedShapes.isNotEmpty() || state.selectedHole != null || state.selectedSegment != null) {
+        if (state.previewState != null || state.marquee != null) { state.cancelDrag(); return true }
+        if (state.refine.tool != null) { state.refine.close(); return true }
+        if (state.selectedAnchors.isNotEmpty() || state.selection.isNotEmpty() || state.selectedHole != null || state.selectedSegment != null) {
             state.clearSelection()
             return true
         }
         if (state.converting) { state.cancelConversion(); return true }
     }
-    if (state.screen != Screen.WORKSPACE || state.project == null || state.staged != null) return false
+    if (!editing) return false
     val id = state.selectedLayerId
+    if (state.selection.isNotEmpty() && !event.isAltPressed && (state.editTool == EditTool.SHAPE || state.editTool == EditTool.AREA)) {
+        val step = if (event.isShiftPressed) 10.0 else 1.0
+        when (event.key) {
+            Key.DirectionUp -> { state.moveSelectedShapesBy(0.0, -step); return true }
+            Key.DirectionDown -> { state.moveSelectedShapesBy(0.0, step); return true }
+            Key.DirectionLeft -> { state.moveSelectedShapesBy(-step, 0.0); return true }
+            Key.DirectionRight -> { state.moveSelectedShapesBy(step, 0.0); return true }
+        }
+    }
     when (event.key) {
         Key.DirectionUp -> if (event.isAltPressed) state.moveLayer(1) else state.selectAdjacent(1)
         Key.DirectionDown -> if (event.isAltPressed) state.moveLayer(-1) else state.selectAdjacent(-1)
@@ -247,6 +316,10 @@ fun handleKey(state: AppState, event: KeyEvent): Boolean {
         Key.Delete -> state.deleteContextual()
         Key.H -> state.toggleVisible()
         Key.L -> state.toggleLocked()
+        Key.I -> state.setTool(EditTool.INSPECT)
+        Key.S -> state.setTool(EditTool.SHAPE)
+        Key.A -> state.setTool(EditTool.AREA)
+        Key.N -> state.setTool(EditTool.NODE)
         Key.B -> state.outlineBase = !state.outlineBase
         Key.F2 -> state.dialog = id?.let { UiDialog.RenameLayer(it) }
         Key.C -> state.dialog = id?.let { UiDialog.RecolorLayer(it) }

@@ -68,7 +68,7 @@ fun ProjectPanel(state: AppState, project: Project, modifier: Modifier = Modifie
     }
     fun update(next: ExportPrefs) = state.updateExport(next)
     Column(modifier) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(state.exportScroll).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             Text("Export", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 14.dp))
             Hint("Files are made from your current edits. The project itself is never changed.")
 

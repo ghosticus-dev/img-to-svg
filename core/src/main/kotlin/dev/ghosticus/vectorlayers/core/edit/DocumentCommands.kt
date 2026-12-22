@@ -69,14 +69,26 @@ object DocumentCommands {
             detachIslands(layer.rings.mapIndexed { i, r -> if (i in moving) r.translated(dx, dy, size) else r })
         }
 
-    /** Scales all selected shapes about the center of their combined bounds. */
-    fun scaleShapes(state: EditState, refs: Set<ShapeRef>, sx: Double, sy: Double, size: RasterSize, mode: LayerMode = LayerMode.STACKED): GeometryCommandResult {
+    /** The document with [change] applied to every contour of the shapes, unchecked: for previewing a drag. */
+    fun transformed(state: EditState, refs: Set<ShapeRef>, change: (Ring) -> Ring): EditState {
+        val byLayer = grouped(state, refs)
+        return EditState(state.layers.map { layer ->
+            val roots = byLayer[layer.id] ?: return@map layer
+            val moving = roots.flatMapTo(HashSet()) { shapeDescendants(layer.rings, it) }
+            layer.copy(rings = layer.rings.mapIndexed { i, r -> if (i in moving) change(r) else r })
+        })
+    }
+
+    /** Scales all selected shapes about [origin], or the center of their combined bounds. */
+    fun scaleShapes(
+        state: EditState, refs: Set<ShapeRef>, sx: Double, sy: Double, size: RasterSize, mode: LayerMode = LayerMode.STACKED, origin: Vec? = null
+    ): GeometryCommandResult {
         if (!sx.isFinite() || !sy.isFinite() || sx < 0.01 || sy < 0.01) return rejected("Scale must be at least 1%.")
         val bounds = boundsOf(state, refs) ?: return rejected("No shapes selected.")
         return edit(state, refs, size, mode, keepSelection = true) { layer, roots ->
             val scaling = roots.flatMapTo(HashSet()) { shapeDescendants(layer.rings, it) }
             detachIslands(layer.rings.mapIndexed { i, r ->
-                if (i in scaling) r.scaled(sx, sy, bounds.centerX, bounds.centerY, size) else r
+                if (i in scaling) r.scaled(sx, sy, origin?.x ?: bounds.centerX, origin?.y ?: bounds.centerY, size) else r
             })
         }
     }

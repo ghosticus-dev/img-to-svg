@@ -31,6 +31,8 @@ tasks.test {
     systemProperty("imgtosvg.references", rootProject.file("fixtures/reference-inputs").absolutePath)
     systemProperty("imgtosvg.androidProjects", rootProject.file("fixtures/android-projects").absolutePath)
     systemProperty("java.awt.headless", "true")
+    // -PuiShots=<folder> saves screenshots of the interface tests there.
+    systemProperty("uiShots", providers.gradleProperty("uiShots").getOrElse(""))
 }
 
 val macHost = System.getProperty("os.name").startsWith("Mac")
